@@ -655,43 +655,53 @@ export default function AdminDashboard() {
     <div className="min-h-screen bg-slate-100/80 pb-20 font-sans text-slate-800">
       
       {/* 👑 원장님 전용 헤더 */}
-      <header className="bg-white/80 backdrop-blur-md border-b border-amber-200/80 sticky top-0 z-30 px-6 py-4 flex justify-between items-center shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-600 text-white flex items-center justify-center font-black text-lg shadow-md shadow-amber-500/20 cursor-pointer" onClick={() => router.push('/')}>
-            품
+      <header className="bg-white/90 backdrop-blur-md border-b border-amber-200/80 sticky top-0 z-30 px-4 sm:px-6 py-3 sm:py-4 shadow-xs">
+        <div className="max-w-6xl mx-auto flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
+          <div className="flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-600 text-white flex items-center justify-center font-black text-lg shadow-md shadow-amber-500/20 cursor-pointer shrink-0" onClick={() => router.push('/')}>
+                품
+              </div>
+              <div>
+                <h1 onClick={() => router.push('/')} className="text-base font-extrabold text-slate-800 cursor-pointer leading-tight whitespace-nowrap">
+                  품수학 원장님 통합 교무실
+                </h1>
+                <p className="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <span className="bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-0.5 rounded-md text-[10px] whitespace-nowrap shrink-0">
+                    👑 원장님 관리자 뷰
+                  </span>
+                  <span className="whitespace-nowrap">{user?.name} 원장님 환영합니다.</span>
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={async () => { await logout(); router.push('/login'); }}
+              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold px-3 py-1.5 rounded-xl transition lg:hidden whitespace-nowrap shrink-0"
+            >
+              로그아웃
+            </button>
           </div>
-          <div>
-            <h1 onClick={() => router.push('/')} className="text-base font-extrabold text-slate-800 cursor-pointer leading-tight">
-              품수학 원장님 통합 교무실
-            </h1>
-            <p className="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5 mt-0.5">
-              <span className="bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-0.5 rounded-md text-[10px]">
-                👑 원장님 관리자 뷰
-              </span>
-              <span>{user?.name} 원장님 환영합니다.</span>
-            </p>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowPushModal(true)}
-            className="text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold px-3.5 py-2 rounded-xl transition border border-emerald-200"
-          >
-            🔔 알림 켠 학생 명단 보기
-          </button>
-          <button
-            onClick={() => router.push('/teacher/dashboard')}
-            className="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-3.5 py-2 rounded-xl transition border border-indigo-200 hidden sm:block"
-          >
-            📘 내 수업 대시보드로 이동
-          </button>
-          <button
-            onClick={async () => { await logout(); router.push('/login'); }}
-            className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold px-3.5 py-2 rounded-xl transition"
-          >
-            로그아웃
-          </button>
+          <div className="flex items-center gap-2 overflow-x-auto lg:overflow-visible lg:flex-wrap lg:justify-end pb-0.5 lg:pb-0 scrollbar-none">
+            <button
+              onClick={() => setShowPushModal(true)}
+              className="text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold px-3.5 py-2 rounded-xl transition border border-emerald-200 whitespace-nowrap shrink-0"
+            >
+              🔔 알림 켠 학생 명단 보기
+            </button>
+            <button
+              onClick={() => router.push('/teacher/dashboard')}
+              className="text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-3.5 py-2 rounded-xl transition border border-indigo-200 whitespace-nowrap shrink-0"
+            >
+              📘 내 수업 대시보드로 이동
+            </button>
+            <button
+              onClick={async () => { await logout(); router.push('/login'); }}
+              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold px-3.5 py-2 rounded-xl transition whitespace-nowrap hidden lg:inline-block shrink-0"
+            >
+              로그아웃
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1162,7 +1172,7 @@ export default function AdminDashboard() {
                     <label className="block text-[11px] font-extrabold text-slate-700 mb-1.5">
                       2️⃣ 일괄 변경할 학년 선택
                     </label>
-                    <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {[
                         { code: 'KEEP', label: '변경안함' },
                         { code: 'E4', label: '초4' },
@@ -1183,7 +1193,7 @@ export default function AdminDashboard() {
                             key={opt.code}
                             type="button"
                             onClick={() => setBulkProfileGradeCode(opt.code)}
-                            className={`py-2 rounded-xl text-xs font-extrabold border transition whitespace-nowrap cursor-pointer ${
+                            className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition whitespace-nowrap cursor-pointer ${
                               active
                                 ? isElem
                                   ? 'bg-amber-500 text-white border-amber-500 shadow-xs'

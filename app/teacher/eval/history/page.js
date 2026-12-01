@@ -578,11 +578,11 @@ export default function EvalHistoryPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 pb-16">
-      <header className="bg-white border-b py-4 px-6 shadow-sm flex justify-between items-center">
-        <h1 onClick={() => router.push('/teacher/dashboard')} className="text-xl font-bold text-blue-600 cursor-pointer">
+      <header className="bg-white border-b py-3.5 px-4 sm:px-6 shadow-sm flex justify-between items-center gap-3">
+        <h1 onClick={() => router.push('/teacher/dashboard')} className="text-base sm:text-xl font-bold text-blue-600 cursor-pointer whitespace-nowrap">
           품수학 학원 교무실
         </h1>
-        <button onClick={() => router.back()} className="text-sm text-gray-600 hover:underline">
+        <button onClick={() => router.back()} className="text-xs sm:text-sm text-gray-600 hover:underline font-bold whitespace-nowrap shrink-0">
           ← 뒤로가기
         </button>
       </header>

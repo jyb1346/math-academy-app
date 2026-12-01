@@ -61,7 +61,7 @@ export default function TeacherExamTimerPage() {
   const [timers, setTimers] = useState({});
 
   // 1초 단위 리렌더링용 틱 타임스탬프
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
 
   // 필터 & 설정 상태
   const [defaultDuration, setDefaultDuration] = useState(45); // 기본 45분
@@ -486,16 +486,16 @@ export default function TeacherExamTimerPage() {
             </button>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-sm sm:text-base font-black text-slate-900 leading-tight flex items-center gap-1.5">
+                <h1 className="text-sm sm:text-base font-black text-slate-900 leading-tight flex items-center gap-1.5 whitespace-nowrap">
                   <span>⏱️</span>
                   <span>개별 시험 타이머</span>
                 </h1>
                 {/* 실시간 요약 카운트 뱃지 */}
-                <div className="flex items-center gap-1 text-[11px] font-black">
-                  <span className={`px-2 py-0.5 rounded-lg transition ${runningCount > 0 ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-slate-100 text-slate-400'}`}>
+                <div className="flex items-center gap-1 text-[11px] font-black shrink-0">
+                  <span className={`px-2 py-0.5 rounded-lg transition whitespace-nowrap ${runningCount > 0 ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-slate-100 text-slate-400'}`}>
                     진행 {runningCount}
                   </span>
-                  <span className={`px-2 py-0.5 rounded-lg transition ${expiredCount > 0 ? 'bg-rose-600 text-white animate-pulse shadow-2xs' : 'bg-slate-100 text-slate-400'}`}>
+                  <span className={`px-2 py-0.5 rounded-lg transition whitespace-nowrap ${expiredCount > 0 ? 'bg-rose-600 text-white animate-pulse shadow-2xs' : 'bg-slate-100 text-slate-400'}`}>
                     종료 {expiredCount}
                   </span>
                 </div>

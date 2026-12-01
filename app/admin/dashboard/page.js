@@ -442,9 +442,11 @@ export default function AdminDashboard() {
     const matchGrade =
       studentGradeFilter === 'ALL'
         ? true
+        : studentGradeFilter === 'ELEMENTARY'
+        ? st.school_level === 'ELEMENTARY'
         : studentGradeFilter === 'MIDDLE'
         ? st.school_level === 'MIDDLE'
-        : st.school_level !== 'MIDDLE';
+        : st.school_level === 'HIGH';
     return matchSearch && matchTeacher && matchGrade;
   });
 
@@ -562,13 +564,14 @@ export default function AdminDashboard() {
   };
 
   const handleInlineQuickGrade = async (st, gradeCode) => {
+    const isElem = gradeCode.startsWith('E');
     const isMiddle = gradeCode.startsWith('M');
-    const gradeNum = Number(gradeCode.slice(1)) || 1;
-    const optimisticLabel = `${isMiddle ? '중' : '고'}${gradeNum}`;
+    const gradeNum = Number(gradeCode.slice(1)) || (isElem ? 4 : 1);
+    const optimisticLabel = `${isElem ? '초' : isMiddle ? '중' : '고'}${gradeNum}`;
 
     applyUpdatedProfilesLocally({
       [st.id]: {
-        school_level: isMiddle ? 'MIDDLE' : 'HIGH',
+        school_level: isElem ? 'ELEMENTARY' : isMiddle ? 'MIDDLE' : 'HIGH',
         school_grade: gradeNum,
         grade_code: gradeCode,
         grade_label: optimisticLabel,
@@ -606,6 +609,7 @@ export default function AdminDashboard() {
 
     if (cleanSchool === (st.school_name || '').trim()) return;
 
+    const inferElem = cleanSchool.endsWith('초') || cleanSchool.endsWith('초등학교');
     const inferMiddle = cleanSchool.endsWith('중') || cleanSchool.endsWith('중학교');
     applyUpdatedProfilesLocally({
       [st.id]: {
@@ -624,7 +628,7 @@ export default function AdminDashboard() {
             {
               studentId: st.id,
               schoolName: cleanSchool,
-              gradeCode: st.grade_code || (inferMiddle ? 'M1' : undefined),
+              gradeCode: st.grade_code || (inferElem ? 'E4' : inferMiddle ? 'M1' : undefined),
             },
           ],
         }),
@@ -1013,6 +1017,7 @@ export default function AdminDashboard() {
             <div className="flex items-center gap-1.5 flex-wrap">
               {[
                 { id: 'ALL', label: '전체 학년' },
+                { id: 'ELEMENTARY', label: '초등 (초4~초6)' },
                 { id: 'MIDDLE', label: '중등 (중1~중3)' },
                 { id: 'HIGH', label: '고등 (고1~고3)' },
               ].map((tab) => (
@@ -1157,9 +1162,12 @@ export default function AdminDashboard() {
                     <label className="block text-[11px] font-extrabold text-slate-700 mb-1.5">
                       2️⃣ 일괄 변경할 학년 선택
                     </label>
-                    <div className="grid grid-cols-7 gap-1">
+                    <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
                       {[
                         { code: 'KEEP', label: '변경안함' },
+                        { code: 'E4', label: '초4' },
+                        { code: 'E5', label: '초5' },
+                        { code: 'E6', label: '초6' },
                         { code: 'M1', label: '중1' },
                         { code: 'M2', label: '중2' },
                         { code: 'M3', label: '중3' },
@@ -1168,6 +1176,7 @@ export default function AdminDashboard() {
                         { code: 'H3', label: '고3' },
                       ].map((opt) => {
                         const active = bulkProfileGradeCode === opt.code;
+                        const isElem = opt.code.startsWith('E');
                         const isMid = opt.code.startsWith('M');
                         return (
                           <button
@@ -1176,7 +1185,9 @@ export default function AdminDashboard() {
                             onClick={() => setBulkProfileGradeCode(opt.code)}
                             className={`py-2 rounded-xl text-xs font-extrabold border transition whitespace-nowrap cursor-pointer ${
                               active
-                                ? isMid
+                                ? isElem
+                                  ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
+                                  : isMid
                                   ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                                   : opt.code === 'KEEP'
                                   ? 'bg-slate-700 text-white border-slate-700'
@@ -1281,9 +1292,13 @@ export default function AdminDashboard() {
                   (c) => !studentEnrolledClassIds.includes(String(c.id))
                 );
                 const teacherObj = allTeachers.find((t) => t.id === st.teacher_id);
+                const isElem = st.school_level === 'ELEMENTARY';
                 const isMiddle = st.school_level === 'MIDDLE';
                 const displayGradeBadge =
-                  st.grade_label || (st.school_name ? `${isMiddle ? '중' : '고'}${st.school_grade || 1}` : '');
+                  st.grade_label ||
+                  (st.school_name
+                    ? `${isElem ? '초' : isMiddle ? '중' : '고'}${st.school_grade || (isElem ? 4 : 1)}`
+                    : '');
                 const isBulkChecked = bulkProfileStudentIds.includes(st.id);
                 const isRowSaving = savingProfileIds.includes(st.id);
                 const currentDraftSchool =
@@ -1326,7 +1341,9 @@ export default function AdminDashboard() {
                             {(displayGradeBadge || st.school_name) && (
                               <span
                                 className={`px-2 py-0.5 rounded-md font-extrabold text-[11px] border whitespace-nowrap ${
-                                  isMiddle
+                                  isElem
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : isMiddle
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                     : 'bg-indigo-50 text-indigo-700 border-indigo-200'
                                 }`}
@@ -1515,7 +1532,7 @@ export default function AdminDashboard() {
                                   ...st,
                                   grade_code:
                                     st.grade_code ||
-                                    `${st.school_level === 'MIDDLE' ? 'M' : 'H'}${st.school_grade || 1}`,
+                                    `${st.school_level === 'ELEMENTARY' ? 'E' : st.school_level === 'MIDDLE' ? 'M' : 'H'}${st.school_grade || (st.school_level === 'ELEMENTARY' ? 4 : 1)}`,
                                 })
                               }
                               className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-2xs"
@@ -1544,6 +1561,9 @@ export default function AdminDashboard() {
                             🎓 1클릭 학년:
                           </span>
                           {[
+                            { code: 'E4', label: '초4' },
+                            { code: 'E5', label: '초5' },
+                            { code: 'E6', label: '초6' },
                             { code: 'M1', label: '중1' },
                             { code: 'M2', label: '중2' },
                             { code: 'M3', label: '중3' },
@@ -1553,6 +1573,7 @@ export default function AdminDashboard() {
                           ].map((g) => {
                             const isCurrentGrade =
                               Boolean(displayGradeBadge) && st.grade_code === g.code;
+                            const isElemG = g.code.startsWith('E');
                             const isMidG = g.code.startsWith('M');
                             return (
                               <button
@@ -1561,7 +1582,9 @@ export default function AdminDashboard() {
                                 onClick={() => handleInlineQuickGrade(st, g.code)}
                                 className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border transition cursor-pointer ${
                                   isCurrentGrade
-                                    ? isMidG
+                                    ? isElemG
+                                      ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'
+                                      : isMidG
                                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                                       : 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
                                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -1840,17 +1863,22 @@ export default function AdminDashboard() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 mb-1">🎓 학년 구분 (중1~고3)</label>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">🎓 학년 구분 (초4~고3)</label>
                   <select
                     value={
                       editingStudent.grade_code ||
-                      `${editingStudent.school_level === 'MIDDLE' ? 'M' : 'H'}${editingStudent.school_grade || 1}`
+                      `${editingStudent.school_level === 'ELEMENTARY' ? 'E' : editingStudent.school_level === 'MIDDLE' ? 'M' : 'H'}${editingStudent.school_grade || (editingStudent.school_level === 'ELEMENTARY' ? 4 : 1)}`
                     }
                     onChange={(e) =>
                       setEditingStudent({ ...editingStudent, grade_code: e.target.value })
                     }
                     className="w-full p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500"
                   >
+                    <optgroup label="초등학교 (초4~초6)">
+                      <option value="E4">초등학교 4학년 (초4)</option>
+                      <option value="E5">초등학교 5학년 (초5)</option>
+                      <option value="E6">초등학교 6학년 (초6)</option>
+                    </optgroup>
                     <optgroup label="중학교 (성취도 A~E + 고교 환산)">
                       <option value="M1">중학교 1학년 (중1)</option>
                       <option value="M2">중학교 2학년 (중2)</option>

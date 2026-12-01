@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { logout } from '@/lib/useSession';
 import PushSubscribersModal from '@/components/PushSubscribersModal';
+import WithdrawStudentModal from '@/components/WithdrawStudentModal';
+import WithdrawnRecordModal from '@/components/WithdrawnRecordModal';
 
 export default function AdminDashboard() {
   const [user, setUser] = useState(null);
@@ -30,6 +32,9 @@ export default function AdminDashboard() {
   const [studentGradeFilter, setStudentGradeFilter] = useState('ALL'); // ALL | MIDDLE | HIGH
   const [selectedClassMap, setSelectedClassMap] = useState({});
   const [editingStudent, setEditingStudent] = useState(null);
+  const [studentArchiveTab, setStudentArchiveTab] = useState('ACTIVE'); // 'ACTIVE' | 'WITHDRAWN'
+  const [withdrawTargetStudent, setWithdrawTargetStudent] = useState(null);
+  const [viewingWithdrawnStudent, setViewingWithdrawnStudent] = useState(null);
 
   // ⚡ 학년·학교 빠른 편집 & 다중 선택 일괄 적용 상태 (1번 + 2번 통합)
   const [quickProfileMode, setQuickProfileMode] = useState(false);
@@ -313,22 +318,93 @@ export default function AdminDashboard() {
     }
   };
 
-  // 🗑️ 원생 삭제
+  // 🔄 퇴원생 -> 재원생 원클릭 복구
+  const handleRestoreStudent = async (studentId, studentName) => {
+    if (!confirm(`[${studentName}] 학생을 재원생으로 복구하시겠습니까?\n기존 아이디와 과거 과제표·성적·피드백 그대로 복귀됩니다.`)) return;
+    try {
+      const res = await fetch(`/api/admin/students/${studentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '복구 실패');
+
+      alert(`[${studentName}] 학생이 재원생으로 복구되었습니다.`);
+      fetchAdminData(user.id);
+    } catch (err) {
+      alert(`복구 실패: ${err.message}`);
+    }
+  };
+
+  // 🗑️ 휴지통으로 이동 (30일 보관 후 자동 영구 삭제)
+  const handleMoveToTrash = async (studentId, studentName) => {
+    if (!confirm(`[${studentName}] 학생을 휴지통으로 이동하시겠습니까?\n\n※ 30일간 휴지통에 보관되며, 그 전에는 언제든 복원할 수 있습니다.\n※ 30일 경과 시 계정 및 정보가 자동으로 영구 삭제됩니다.`)) return;
+    try {
+      const res = await fetch(`/api/admin/students/${studentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'trash' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '휴지통 이동 실패');
+
+      alert(`[${studentName}] 학생이 휴지통으로 이동되었습니다.\n(자동 영구 삭제 예정일: ${data.delete_scheduled_date})`);
+      fetchAdminData(user.id);
+    } catch (err) {
+      alert(`휴지통 이동 실패: ${err.message}`);
+    }
+  };
+
+  // ♻️ 휴지통에서 복원
+  const handleRestoreFromTrash = async (studentId, studentName) => {
+    if (!confirm(`[${studentName}] 학생을 휴지통에서 복원하시겠습니까?`)) return;
+    try {
+      const res = await fetch(`/api/admin/students/${studentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore_from_trash' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '복원 실패');
+
+      alert(`[${studentName}] 학생이 휴지통에서 복원되었습니다.`);
+      fetchAdminData(user.id);
+    } catch (err) {
+      alert(`복원 실패: ${err.message}`);
+    }
+  };
+
+  // 🗑️ 원생 즉시 영구 삭제 (휴지통 안에서만 사용)
   const handleDeleteStudent = async (studentId, studentName) => {
-    if (!confirm(`[${studentName}] 원생을 학원에서 삭제하시겠습니까?\n삭제 시 반 배정 및 로그인 정보가 영구 제거됩니다.`)) return;
+    if (!confirm(`⚠️ [${studentName}] 원생을 지금 즉시 영구 삭제하시겠습니까?\n\n※ 즉시 영구 삭제 시 30일 대기 없이 바로 제거되며 복구할 수 없습니다.`)) return;
     try {
       const res = await fetch(`/api/admin/students/${studentId}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '삭제 실패');
 
-      alert(`[${studentName}] 원생이 삭제되었습니다.`);
+      alert(`[${studentName}] 원생이 즉시 영구 삭제되었습니다.`);
       fetchAdminData(user.id);
     } catch (err) {
       alert(`원생 삭제 실패: ${err.message}`);
     }
   };
 
-  const filteredStudents = allStudents.filter((st) => {
+  const activeStudents = allStudents.filter((st) => !st.is_withdrawn && !st.is_deleted);
+  const withdrawnStudents = allStudents
+    .filter((st) => st.is_withdrawn && !st.is_deleted)
+    .sort((a, b) => (b.withdrawn_date || '').localeCompare(a.withdrawn_date || ''));
+  const trashedStudents = allStudents
+    .filter((st) => st.is_deleted)
+    .sort((a, b) => (b.deleted_date || '').localeCompare(a.deleted_date || ''));
+
+  const filteredStudents = (
+    studentArchiveTab === 'TRASH'
+      ? trashedStudents
+      : studentArchiveTab === 'WITHDRAWN'
+      ? withdrawnStudents
+      : activeStudents
+  ).filter((st) => {
     const matchSearch = !studentSearch.trim() || 
       (st.name || '').toLowerCase().includes(studentSearch.toLowerCase()) || 
       (st.email || '').toLowerCase().includes(studentSearch.toLowerCase()) ||
@@ -343,7 +419,7 @@ export default function AdminDashboard() {
     return matchSearch && matchTeacher && matchGrade;
   });
 
-  const modalFilteredStudents = allStudents.filter((st) => {
+  const modalFilteredStudents = activeStudents.filter((st) => {
     const matchSearch =
       !assignModalSearch.trim() ||
       (st.name || '').toLowerCase().includes(assignModalSearch.toLowerCase()) ||
@@ -782,21 +858,61 @@ export default function AdminDashboard() {
               </p>
             </div>
             <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-              <button
-                type="button"
-                onClick={() => setQuickProfileMode((prev) => !prev)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 cursor-pointer shadow-2xs ${
-                  quickProfileMode
-                    ? 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-200'
-                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
-                }`}
-              >
-                <span>⚡</span>
-                <span>{quickProfileMode ? '학년·학교 빠른 설정 닫기' : '학년·학교 빠른 일괄 설정'}</span>
-              </button>
-              <span className="bg-blue-50 text-blue-700 text-xs font-bold px-3 py-1.5 rounded-full border border-blue-100">
-                총 {allStudents.length}명 원생
-              </span>
+              <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setStudentArchiveTab('ACTIVE')}
+                  className={`px-3 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                    studentArchiveTab === 'ACTIVE'
+                      ? 'bg-white text-blue-700 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  재원생 {activeStudents.length}명
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudentArchiveTab('WITHDRAWN');
+                    setQuickProfileMode(false);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                    studentArchiveTab === 'WITHDRAWN'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  📦 퇴원생 보관함 {withdrawnStudents.length}명
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudentArchiveTab('TRASH');
+                    setQuickProfileMode(false);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                    studentArchiveTab === 'TRASH'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  🗑️ 휴지통 {trashedStudents.length}명
+                </button>
+              </div>
+              {studentArchiveTab === 'ACTIVE' && (
+                <button
+                  type="button"
+                  onClick={() => setQuickProfileMode((prev) => !prev)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 cursor-pointer shadow-2xs ${
+                    quickProfileMode
+                      ? 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-200'
+                      : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                  }`}
+                >
+                  <span>⚡</span>
+                  <span>{quickProfileMode ? '학년·학교 빠른 설정 닫기' : '학년·학교 빠른 일괄 설정'}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1196,76 +1312,154 @@ export default function AdminDashboard() {
                                 {teacherObj?.role === 'HEAD_TEACHER' ? '👑' : '👨‍🏫'} {teacherObj?.name || '미지정'}T
                               </span>
                             </div>
+
+                            {st.is_withdrawn && !st.is_deleted && (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="bg-amber-100 text-amber-950 border border-amber-300 px-2.5 py-0.5 rounded-lg font-extrabold text-[11px]">
+                                  📅 퇴원일: {st.withdrawn_date || '미기재'}
+                                </span>
+                                {st.withdrawn_reason && (
+                                  <span className="bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-lg font-semibold text-[11px]">
+                                    📝 {st.withdrawn_reason}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {st.is_deleted && (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="bg-rose-50 text-rose-800 border border-rose-200 px-2.5 py-0.5 rounded-lg font-extrabold text-[11px]">
+                                  🗑️ 삭제일: {st.deleted_date || '-'}
+                                </span>
+                                <span className="bg-rose-100 text-rose-950 border border-rose-300 px-2.5 py-0.5 rounded-lg font-extrabold text-[11px]">
+                                  ⏰ 영구삭제 예정: {st.delete_scheduled_date || '-'}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                        {/* 반 추가 배정 드롭다운 */}
-                        <select
-                          value={selectedClassMap[st.id] || ''}
-                          onChange={(e) => setSelectedClassMap({ ...selectedClassMap, [st.id]: e.target.value })}
-                          className="p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
-                        >
-                          <option value="">
-                            {availableClassesForSt.length > 0 ? '+ 반 추가 선택...' : '전체 반 배정됨'}
-                          </option>
-                          {availableClassesForSt.map((cls) => {
-                            const clsTeacher = allTeachers.find((t) => t.id === cls.teacher_id);
-                            return (
-                              <option key={cls.id} value={cls.id}>
-                                📘 {cls.name} ({clsTeacher?.name || '선생님'}T)
+                        {studentArchiveTab === 'TRASH' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setViewingWithdrawnStudent(st)}
+                              className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-2xs cursor-pointer"
+                            >
+                              📊 기록·과제표
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRestoreFromTrash(st.id, st.name)}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-xs cursor-pointer"
+                            >
+                              ♻️ 복원하기
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStudent(st.id, st.name)}
+                              className="text-rose-600 hover:text-rose-800 font-bold px-2 py-1 text-xs transition cursor-pointer"
+                            >
+                              즉시 영구삭제
+                            </button>
+                          </>
+                        ) : studentArchiveTab === 'WITHDRAWN' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setViewingWithdrawnStudent(st)}
+                              className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-2xs cursor-pointer"
+                            >
+                              📊 기록·과제표
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRestoreStudent(st.id, st.name)}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-xs cursor-pointer"
+                            >
+                              🔄 재원 복구
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMoveToTrash(st.id, st.name)}
+                              className="text-rose-500 hover:text-rose-700 font-bold px-2 py-1 text-xs transition cursor-pointer"
+                              title="휴지통으로 이동 후 30일 뒤 자동 영구 삭제"
+                            >
+                              🗑️ 휴지통
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {/* 반 추가 배정 드롭다운 */}
+                            <select
+                              value={selectedClassMap[st.id] || ''}
+                              onChange={(e) => setSelectedClassMap({ ...selectedClassMap, [st.id]: e.target.value })}
+                              className="p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
+                            >
+                              <option value="">
+                                {availableClassesForSt.length > 0 ? '+ 반 추가 선택...' : '전체 반 배정됨'}
                               </option>
-                            );
-                          })}
-                        </select>
+                              {availableClassesForSt.map((cls) => {
+                                const clsTeacher = allTeachers.find((t) => t.id === cls.teacher_id);
+                                return (
+                                  <option key={cls.id} value={cls.id}>
+                                    📘 {cls.name} ({clsTeacher?.name || '선생님'}T)
+                                  </option>
+                                );
+                              })}
+                            </select>
 
-                        <button
-                          type="button"
-                          onClick={() => handleAssignClass(st.id)}
-                          disabled={availableClassesForSt.length === 0}
-                          className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-xs cursor-pointer"
-                        >
-                          + 반 추가
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAssignClass(st.id)}
+                              disabled={availableClassesForSt.length === 0}
+                              className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-xs cursor-pointer"
+                            >
+                              + 반 추가
+                            </button>
 
-                        {/* 빠른 담당 선생님 변경 드롭다운 */}
-                        <select
-                          value={st.teacher_id || ''}
-                          onChange={(e) => handleQuickChangeTeacher(st.id, e.target.value)}
-                          className="p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
-                          title="직속 담당 선생님 변경"
-                        >
-                          <option value="" disabled>-- 담당 강사 선택 --</option>
-                          {allTeachers.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.role === 'HEAD_TEACHER' ? '👑' : '👨‍🏫'} {t.name} 선생님
-                            </option>
-                          ))}
-                        </select>
+                            {/* 빠른 담당 선생님 변경 드롭다운 */}
+                            <select
+                              value={st.teacher_id || ''}
+                              onChange={(e) => handleQuickChangeTeacher(st.id, e.target.value)}
+                              className="p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
+                              title="직속 담당 선생님 변경"
+                            >
+                              <option value="" disabled>-- 담당 강사 선택 --</option>
+                              {allTeachers.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.role === 'HEAD_TEACHER' ? '👑' : '👨‍🏫'} {t.name} 선생님
+                                </option>
+                              ))}
+                            </select>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditingStudent({
-                              ...st,
-                              grade_code:
-                                st.grade_code ||
-                                `${st.school_level === 'MIDDLE' ? 'M' : 'H'}${st.school_grade || 1}`,
-                            })
-                          }
-                          className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-2xs"
-                        >
-                          ✏️ 수정
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingStudent({
+                                  ...st,
+                                  grade_code:
+                                    st.grade_code ||
+                                    `${st.school_level === 'MIDDLE' ? 'M' : 'H'}${st.school_grade || 1}`,
+                                })
+                              }
+                              className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold px-3 py-2 rounded-xl text-xs transition whitespace-nowrap shadow-2xs"
+                            >
+                              ✏️ 수정
+                            </button>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteStudent(st.id, st.name)}
-                          className="text-rose-500 hover:text-rose-700 font-bold px-2 py-1 text-xs transition"
-                        >
-                          삭제
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => setWithdrawTargetStudent(st)}
+                              className="bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold px-2.5 py-2 rounded-xl text-xs transition whitespace-nowrap cursor-pointer"
+                              title="데이터를 보존한 채 퇴원 처리합니다"
+                            >
+                              📦 퇴원
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -1669,6 +1863,19 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+
+      {/* 📦 모달 3: 퇴원 처리 (퇴원일 + 사유 입력) */}
+      <WithdrawStudentModal
+        student={withdrawTargetStudent}
+        onClose={() => setWithdrawTargetStudent(null)}
+        onSuccess={() => fetchAdminData(user?.id)}
+      />
+
+      {/* 📊 모달 4: 퇴원생 보관 기록(과제표·성적) 열람 */}
+      <WithdrawnRecordModal
+        student={viewingWithdrawnStudent}
+        onClose={() => setViewingWithdrawnStudent(null)}
+      />
 
     </div>
   );

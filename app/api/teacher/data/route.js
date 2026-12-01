@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
+import { loadScoreStore, enrichStudentsWithProfiles, purgeExpiredDeletedStudents } from '@/lib/scoreStore';
 
 // GET /api/teacher/data — 교사 대시보드 초기 데이터 일괄 조회 (본인 담당 반/학생 범위)
 export async function GET(req) {
@@ -40,13 +40,26 @@ export async function GET(req) {
   const rawAllStudents = allStRes.data || [];
   rawAllStudents.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
 
+  await purgeExpiredDeletedStudents(db, scoreStore);
+
   const enrichedAllAcademyStudents = enrichStudentsWithProfiles(
     rawAllStudents,
     scoreStore?.studentProfiles || {}
   );
 
-  // 내 담당 학생 = 주담당(teacher_id === user.id) 이거나 내 반(특강 포함)에 1개 이상 배정된 학생
-  const enrichedStudents = enrichedAllAcademyStudents.filter(
+  const activeAllAcademyStudents = enrichedAllAcademyStudents.filter((s) => !s.is_withdrawn && !s.is_deleted);
+  const withdrawnStudents = enrichedAllAcademyStudents
+    .filter((s) => s.is_withdrawn && !s.is_deleted && (user.role === 'HEAD_TEACHER' || s.teacher_id === user.id))
+    .sort((a, b) => (b.withdrawn_date || '').localeCompare(a.withdrawn_date || ''));
+  const trashedStudents =
+    user.role === 'HEAD_TEACHER'
+      ? enrichedAllAcademyStudents
+          .filter((s) => s.is_deleted)
+          .sort((a, b) => (b.deleted_date || '').localeCompare(a.deleted_date || ''))
+      : [];
+
+  // 내 담당 학생 = 주담당(teacher_id === user.id) 이거나 내 반(특강 포함)에 1개 이상 배정된 재원생
+  const enrichedStudents = activeAllAcademyStudents.filter(
     (s) => s.teacher_id === user.id || enrolledStudentIds.has(s.id)
   );
 
@@ -60,7 +73,9 @@ export async function GET(req) {
     classes: myClasses,
     allClasses,
     students: enrichedStudents,
-    allAcademyStudents: enrichedAllAcademyStudents,
+    allAcademyStudents: activeAllAcademyStudents,
+    withdrawnStudents,
+    trashedStudents,
     teachers: tData || [],
     classStudents: myClassStudents,
     allClassStudents,

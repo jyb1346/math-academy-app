@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
+import { loadScoreStore, enrichStudentsWithProfiles, purgeExpiredDeletedStudents } from '@/lib/scoreStore';
 
 // GET /api/admin/data — 관리자 대시보드 초기 데이터 일괄 조회 (원장 전용)
 export async function GET(req) {
@@ -20,6 +20,8 @@ export async function GET(req) {
 
   const firstError = teachersRes.error || classesRes.error || studentsRes.error || csRes.error;
   if (firstError) return NextResponse.json({ error: firstError.message }, { status: 500 });
+
+  await purgeExpiredDeletedStudents(db, scoreStore);
 
   const teachers = (teachersRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
   const classes = (classesRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));

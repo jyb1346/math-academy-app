@@ -234,9 +234,9 @@ export default function StudentDashboard() {
                 품
               </div>
               <div>
-                <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight flex items-center gap-2 cursor-pointer" onClick={() => router.push('/')}>
+                <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight flex items-center gap-2 cursor-pointer whitespace-nowrap" onClick={() => router.push('/')}>
                   <span>품수학 학생 대시보드</span>
-                  <span className="bg-blue-100 text-blue-800 text-[10px] font-black px-2 py-0.5 rounded-full">
+                  <span className="bg-blue-100 text-blue-800 text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
                     Student
                   </span>
                 </h1>

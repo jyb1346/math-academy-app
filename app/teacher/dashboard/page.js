@@ -868,43 +868,43 @@ export default function TeacherDashboard() {
   return (
     <div className="min-h-screen bg-slate-100/70 pb-32 font-sans text-slate-800">
       
-      {/* 📘 헤더 (모바일 2단 분리형 - 글씨 꺾임 완전 해결) */}
+      {/* 📘 헤더 (모바일/PC 반응형 - 글씨 꺾임 및 버튼 잘림 완전 해결) */}
       <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30 px-4 sm:px-6 py-3 sm:py-4 shadow-xs">
-        <div className="max-w-5xl mx-auto flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3">
+        <div className="max-w-6xl mx-auto flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
           
-          {/* 1층: 학원 로고 + 타이틀 (좌측) / 모바일 로그아웃 (우측) */}
-          <div className="flex justify-between items-center">
-            <div className="flex items-center gap-3">
+          {/* 1층: 학원 로고 + 타이틀 (좌측) / 모바일·태블릿 로그아웃 (우측) */}
+          <div className="flex justify-between items-center gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
               <div
                 className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-lg shadow-md shadow-blue-500/20 cursor-pointer shrink-0"
                 onClick={() => router.push('/')}
               >
                 품
               </div>
-              <div>
-                <h1 onClick={() => router.push('/')} className="text-base sm:text-lg font-extrabold text-slate-800 cursor-pointer leading-tight">
+              <div className="min-w-0">
+                <h1 onClick={() => router.push('/')} className="text-base sm:text-lg font-extrabold text-slate-800 cursor-pointer leading-tight whitespace-nowrap">
                   품수학 학원 교무실
                 </h1>
-                <p className="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5 mt-0.5">
-                  <span className="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded-md text-[10px]">
+                <p className="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <span className="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded-md text-[10px] whitespace-nowrap shrink-0">
                     📘 {isHeadTeacher ? '원장님 (내 수업 모드)' : '선생님'}
                   </span>
-                  <span>{user?.name} 선생님 대시보드</span>
+                  <span className="whitespace-nowrap">{user?.name} 선생님 대시보드</span>
                 </p>
               </div>
             </div>
 
-            {/* 모바일 전용 상단 우측 로그아웃 */}
+            {/* 모바일·태블릿 전용 상단 우측 로그아웃 */}
             <button
               onClick={async () => { await logout(); router.push('/login'); }}
-              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold px-3 py-1.5 rounded-xl transition md:hidden"
+              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold px-3 py-1.5 rounded-xl transition lg:hidden whitespace-nowrap shrink-0"
             >
               로그아웃
             </button>
           </div>
 
-          {/* 2층: 액션 버튼 그룹 (모바일에서 가로로 시원하게 배치) */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 pt-1 md:pt-0 scrollbar-none">
+          {/* 2층: 액션 버튼 그룹 (넓은 화면에서는 줄바꿈 없이/자연스럽게, 모바일에선 가로 스크롤) */}
+          <div className="flex items-center gap-2 overflow-x-auto lg:overflow-visible lg:flex-wrap lg:justify-end pb-0.5 pt-1 lg:pt-0 scrollbar-none">
             <button
               onClick={() => router.push('/teacher/scores')}
               className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-3.5 py-2 rounded-xl transition shadow-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
@@ -972,7 +972,7 @@ export default function TeacherDashboard() {
             {/* 데스크톱 전용 로그아웃 */}
             <button
               onClick={async () => { await logout(); router.push('/login'); }}
-              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold px-3.5 py-2 rounded-xl transition whitespace-nowrap hidden md:inline-block"
+              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold px-3.5 py-2 rounded-xl transition whitespace-nowrap hidden lg:inline-block shrink-0"
             >
               로그아웃
             </button>
@@ -995,8 +995,8 @@ export default function TeacherDashboard() {
             >
               <div className="absolute top-0 right-0 -mt-8 -mr-8 w-40 h-40 bg-white/10 rounded-full blur-2xl pointer-events-none"></div>
               
-              <div className="flex justify-between items-start">
-                <span className="bg-white/20 backdrop-blur-md border border-white/20 text-white text-xs px-3.5 py-1 rounded-full font-bold">
+              <div className="flex justify-between items-start gap-2">
+                <span className="bg-white/20 backdrop-blur-md border border-white/20 text-white text-xs px-3.5 py-1 rounded-full font-bold whitespace-nowrap shrink-0">
                   ✍️ Daily Feedback
                 </span>
                 <span className="text-3xl text-white/60 group-hover:text-white group-hover:translate-x-1 transition-all">→</span>
@@ -1017,8 +1017,8 @@ export default function TeacherDashboard() {
             >
               <div className="absolute top-0 right-0 -mt-8 -mr-8 w-40 h-40 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none"></div>
 
-              <div className="flex justify-between items-start">
-                <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 text-xs px-3.5 py-1 rounded-full font-bold">
+              <div className="flex justify-between items-start gap-2">
+                <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 text-xs px-3.5 py-1 rounded-full font-bold whitespace-nowrap shrink-0">
                   📢 Notice Board
                 </span>
                 <span className="text-3xl text-slate-500 group-hover:text-indigo-400 group-hover:translate-x-1 transition-all">→</span>
@@ -1039,8 +1039,8 @@ export default function TeacherDashboard() {
             >
               <div className="absolute top-0 right-0 -mt-8 -mr-8 w-40 h-40 bg-white/10 rounded-full blur-2xl pointer-events-none"></div>
 
-              <div className="flex justify-between items-start">
-                <span className={`text-xs px-3 py-1 rounded-full font-black flex items-center gap-1.5 ${
+              <div className="flex justify-between items-start gap-2">
+                <span className={`text-xs px-3 py-1 rounded-full font-black flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   qnaStats.pending > 0
                     ? 'bg-rose-600 text-white animate-pulse shadow-md'
                     : qnaStats.inProgress > 0
@@ -1073,8 +1073,8 @@ export default function TeacherDashboard() {
             >
               <div className="absolute top-0 right-0 -mt-8 -mr-8 w-40 h-40 bg-purple-500/20 rounded-full blur-2xl pointer-events-none"></div>
 
-              <div className="flex justify-between items-start">
-                <span className={`text-xs px-3.5 py-1 rounded-full font-bold flex items-center gap-1.5 ${
+              <div className="flex justify-between items-start gap-2">
+                <span className={`text-xs px-3.5 py-1 rounded-full font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   clinicPendingCount > 0
                     ? 'bg-rose-600 text-white font-black animate-pulse shadow-md'
                     : 'bg-white/20 backdrop-blur-md border border-white/20 text-white'
@@ -1457,7 +1457,7 @@ export default function TeacherDashboard() {
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   🎓 학년 구분 (선택 시 성적표 모드 자동 연동)
                 </label>
-                <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {[
                     { code: '', label: '미지정' },
                     { code: 'E4', label: '초4' },
@@ -1478,7 +1478,7 @@ export default function TeacherDashboard() {
                         key={opt.code || 'NONE'}
                         type="button"
                         onClick={() => setBatchGradeCode(opt.code)}
-                        className={`py-2 rounded-xl text-xs font-extrabold border transition whitespace-nowrap ${
+                        className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition whitespace-nowrap cursor-pointer ${
                           active
                             ? isElem
                               ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'
@@ -1796,7 +1796,7 @@ export default function TeacherDashboard() {
                     <label className="block text-[11px] font-extrabold text-slate-700 mb-1.5">
                       2️⃣ 일괄 변경할 학년 선택
                     </label>
-                    <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {[
                         { code: 'KEEP', label: '변경안함' },
                         { code: 'E4', label: '초4' },
@@ -1817,7 +1817,7 @@ export default function TeacherDashboard() {
                             key={opt.code}
                             type="button"
                             onClick={() => setBulkProfileGradeCode(opt.code)}
-                            className={`py-2 rounded-xl text-xs font-extrabold border transition whitespace-nowrap cursor-pointer ${
+                            className={`px-3 py-2 rounded-xl text-xs font-extrabold border transition whitespace-nowrap cursor-pointer ${
                               active
                                 ? isElem
                                   ? 'bg-amber-500 text-white border-amber-500 shadow-2xs'

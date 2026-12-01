@@ -1002,32 +1002,32 @@ function BoardMain() {
     <div className="min-h-screen bg-gray-50 pb-32 font-sans text-slate-800">
       
       {/* 헤더 */}
-      <header className="bg-white border-b py-4 px-6 shadow-xs flex justify-between items-center sticky top-0 z-30">
-        <div className="flex items-center gap-3">
+      <header className="bg-white border-b py-3.5 px-4 sm:px-6 shadow-xs flex justify-between items-center gap-3 sticky top-0 z-30">
+        <div className="flex items-center gap-3 min-w-0">
           <div
             onClick={() => router.push(user?.role === 'STUDENT' ? '/student/dashboard' : '/teacher/dashboard')}
-            className="w-9 h-9 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-sm font-black shadow-md shadow-blue-500/20 cursor-pointer"
+            className="w-9 h-9 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-sm font-black shadow-md shadow-blue-500/20 cursor-pointer shrink-0"
           >
             품
           </div>
-          <div>
+          <div className="min-w-0">
             <h1
               onClick={() => router.push(user?.role === 'STUDENT' ? '/student/dashboard' : '/teacher/dashboard')}
-              className="text-base font-black text-slate-800 cursor-pointer hover:text-blue-600 transition"
+              className="text-base font-black text-slate-800 cursor-pointer hover:text-blue-600 transition whitespace-nowrap"
             >
               품수학 학원 게시판
             </h1>
-            <p className="text-[11px] text-slate-400 font-semibold mt-0.5">
+            <p className="text-[11px] text-slate-400 font-semibold mt-0.5 truncate">
               {user?.role === 'STUDENT' ? '소속 반 공지 및 숙제를 확인하세요.' : `${user?.name} 선생님 담당 반 공지사항`}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {/* 1:1 Q&A 바로가기 버튼 */}
           <button
             onClick={() => router.push('/qna')}
-            className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-1.5"
+            className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <span>💬</span>
             <span className="hidden sm:inline">1:1 질의응답</span>
@@ -1035,7 +1035,7 @@ function BoardMain() {
 
           <button
             onClick={() => router.back()}
-            className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-2 rounded-xl transition border border-slate-200"
+            className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-2 rounded-xl transition border border-slate-200 whitespace-nowrap shrink-0"
           >
             ← 뒤로가기
           </button>

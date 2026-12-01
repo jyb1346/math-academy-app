@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { comparePassword, hashPassword, isPasswordHashed } from '@/lib/securityUtils';
 import { attachSessionCookie } from '@/lib/session';
+import { loadScoreStore } from '@/lib/scoreStore';
 
 export async function POST(req) {
   try {
@@ -41,6 +42,28 @@ export async function POST(req) {
         { error: '아이디 또는 비밀번호가 올바르지 않습니다.' },
         { status: 401 }
       );
+    }
+
+    // 2-1. 퇴원 처리된 학생 계정 로그인 차단 (과거 데이터는 보존하되 로그인만 제한)
+    if (user.role === 'STUDENT') {
+      try {
+        const store = await loadScoreStore(dbClient);
+        const prof = store?.studentProfiles?.[user.id];
+        if (prof?.is_deleted) {
+          return NextResponse.json(
+            { error: '삭제 대기(휴지통) 처리된 계정입니다. 학원에 문의해 주세요.' },
+            { status: 403 }
+          );
+        }
+        if (prof?.is_withdrawn) {
+          return NextResponse.json(
+            { error: '퇴원 처리된 계정입니다. 재등록 또는 문의는 학원에 연락해 주세요.' },
+            { status: 403 }
+          );
+        }
+      } catch (e) {
+        console.warn('Withdrawn check skipped:', e);
+      }
     }
 
     // 3. 🚀 점진적 보안 업그레이드: 기존 평문 비밀번호인 경우 자동으로 bcrypt 해싱하여 DB 갱신

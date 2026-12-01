@@ -18,9 +18,12 @@ export default function AdminDashboard() {
   // 알림 명단 모달 상태
   const [showPushModal, setShowPushModal] = useState(false);
 
-  // 신규 반 생성 폼
+  // 신규 반 생성 및 반 이름 수정 폼
   const [newClassName, setNewClassName] = useState('');
   const [selectedTeacherId, setSelectedTeacherId] = useState('');
+  const [editingClassId, setEditingClassId] = useState(null);
+  const [editingClassName, setEditingClassName] = useState('');
+  const [savingClassName, setSavingClassName] = useState(false);
 
   // 🎯 학생 반 일괄 배정 모달
   const [assignTargetClass, setAssignTargetClass] = useState(null);
@@ -175,6 +178,32 @@ export default function AdminDashboard() {
       fetchAdminData(user.id);
     } catch (err) {
       alert(`반 개설 실패: ${err.message}`);
+    }
+  };
+
+  // 반 이름 수정
+  const handleSaveClassName = async (classId) => {
+    const trimmed = editingClassName.trim();
+    if (!trimmed) return alert('변경할 반 이름을 입력해 주세요.');
+    setSavingClassName(true);
+    try {
+      const res = await fetch(`/api/admin/classes/${classId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '반 이름 수정 실패');
+
+      setAllClasses((prev) =>
+        prev.map((c) => (String(c.id) === String(classId) ? { ...c, name: trimmed } : c))
+      );
+      setEditingClassId(null);
+      setEditingClassName('');
+    } catch (err) {
+      alert(`반 이름 수정 실패: ${err.message}`);
+    } finally {
+      setSavingClassName(false);
     }
   };
 
@@ -811,17 +840,67 @@ export default function AdminDashboard() {
                   key={cls.id}
                   className="bg-slate-50/80 hover:bg-slate-50 border border-slate-200/80 p-4 rounded-2xl flex flex-col justify-between space-y-3 transition"
                 >
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <span className="text-sm font-extrabold text-slate-800 block">📘 {cls.name}</span>
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="flex-1 min-w-0">
+                      {editingClassId === cls.id ? (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <input
+                            type="text"
+                            value={editingClassName}
+                            onChange={(e) => setEditingClassName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSaveClassName(cls.id);
+                              } else if (e.key === 'Escape') {
+                                setEditingClassId(null);
+                              }
+                            }}
+                            autoFocus
+                            className="flex-1 min-w-[110px] px-2.5 py-1 bg-white border border-indigo-300 rounded-lg text-xs font-extrabold text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingClassName}
+                            onClick={() => handleSaveClassName(cls.id)}
+                            className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-lg cursor-pointer"
+                          >
+                            저장
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingClassId(null)}
+                            className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold rounded-lg cursor-pointer"
+                          >
+                            취소
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-sm font-extrabold text-slate-800 block">📘 {cls.name}</span>
+                      )}
                       <span className="text-[10px] text-indigo-600 font-bold">담당: {teacherObj?.name || '미지정'}T</span>
                     </div>
-                    <button
-                      onClick={() => handleDeleteClass(cls.id, cls.name)}
-                      className="text-xs text-rose-500 font-bold hover:underline"
-                    >
-                      삭제
-                    </button>
+                    {editingClassId !== cls.id && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingClassId(cls.id);
+                            setEditingClassName(cls.name || '');
+                          }}
+                          className="text-xs text-indigo-600 font-bold hover:underline cursor-pointer"
+                        >
+                          이름수정
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteClass(cls.id, cls.name)}
+                          className="text-xs text-rose-500 font-bold hover:underline cursor-pointer"
+                        >
+                          삭제
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex justify-between items-center">

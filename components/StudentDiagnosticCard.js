@@ -43,9 +43,9 @@ export default function StudentDiagnosticCard({
       `📊 [${studentName}] 학습 상태 정밀 진단 브리핑 (${periodLabel || '최근 4주 집중'})`,
       `• 종합 진단: ${grade.shortLabel} (${grade.badgeText})`,
       `• 출결 현황: 총 ${attendance.totalClasses}회 중 출석 ${attendance.attendCount}회 / 지각 ${attendance.lateCount}회 / 결석 ${attendance.absentCount}회 (출석률 ${attendance.attendanceRate}%)`,
-      `• 과제 수행: 정시 완료율 ${homework.onTimeRate}% / 최종 완료율 ${homework.finalCompletionRate}% (미해결 ${homework.incompleteCount}건${homework.delayedCount > 0 ? `, 지연 완료 평균 +${homework.avgDelayDays}일` : ''})`,
+      `• 과제 수행: 정시 완료율 ${homework.onTimeRate}% / 최종 완료율 ${homework.finalCompletionRate}%${causes.questionCount > 0 && homework.attemptRate !== undefined ? ` / 학습 시도율 ${homework.attemptRate}%` : ''} (미해결 ${homework.incompleteCount}건${homework.delayedCount > 0 ? `, 지연 완료 평균 +${homework.avgDelayDays}일` : ''})`,
       causes.totalNonOnTime > 0
-        ? `• 미완료 주요 원인: ${causes.dominantCauseLabel} (미완료 ${causes.notStartedCount}건 / 일부완료 ${causes.partialCount}건 / 질문남음 ${causes.questionCount}건)`
+        ? `• 미완료 주요 원인: ${causes.dominantCauseLabel} (미완료 ${causes.notStartedCount}건 / 일부완료 ${causes.partialCount}건 / 질문남음 ${causes.questionCount}건${causes.absenceAffectedCount > 0 ? ` / 결석공백 ${causes.absenceAffectedCount}건` : ''})`
         : `• 미완료 원인: 전 과제 정시 완수`,
       '',
       `💬 [학부모 상담 추천 멘트]`,
@@ -224,6 +224,11 @@ export default function StudentDiagnosticCard({
                 <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap">
                   🔴 미해결 {homework.incompleteCount}건
                 </span>
+                {causes.questionCount > 0 && homework.attemptRate !== undefined && (
+                  <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 whitespace-nowrap">
+                    💪 학습 시도율 {homework.attemptRate}%
+                  </span>
+                )}
               </div>
             </div>
 
@@ -271,10 +276,10 @@ export default function StudentDiagnosticCard({
                     </div>
                   </div>
 
-                  {/* 질문남음 (난이도) */}
+                  {/* 질문남음 (심화 도전) */}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs sm:text-[13px]">
-                      <span className="font-bold text-slate-700 whitespace-nowrap">🟡 어려워서 막힘 / 난이도 문제 (질문남음)</span>
+                      <span className="font-bold text-slate-700 whitespace-nowrap">🟡 심화 도전 · 질문 남김 (질문남음)</span>
                       <span className="font-black text-amber-700 whitespace-nowrap">
                         {causes.questionCount}건 ({causes.questionPct}%)
                       </span>
@@ -283,6 +288,21 @@ export default function StudentDiagnosticCard({
                       <div style={{ width: `${causes.questionPct}%` }} className="bg-amber-500 h-full" />
                     </div>
                   </div>
+
+                  {/* 결석으로 인한 과제 공백 */}
+                  {causes.absenceAffectedCount > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs sm:text-[13px]">
+                        <span className="font-bold text-slate-700 whitespace-nowrap">🟣 결석으로 인한 과제 공백 (보강 필요)</span>
+                        <span className="font-black text-purple-700 whitespace-nowrap">
+                          {causes.absenceAffectedCount}건 ({causes.absenceAffectedPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div style={{ width: `${causes.absenceAffectedPct}%` }} className="bg-purple-500 h-full" />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -406,6 +426,14 @@ export default function StudentDiagnosticCard({
                         }
                       >
                         직전 대비 {examCrossCheck.scoreDelta >= 0 ? `+${examCrossCheck.scoreDelta}` : examCrossCheck.scoreDelta}점
+                      </span>
+                    )}
+                    {examCrossCheck.latestZ !== null && examCrossCheck.latestZ !== undefined && (
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-700 font-black tabular-nums whitespace-nowrap">
+                        Z {examCrossCheck.latestZ >= 0 ? `+${examCrossCheck.latestZ}` : examCrossCheck.latestZ}
+                        {examCrossCheck.zDelta !== null && examCrossCheck.zDelta !== undefined
+                          ? ` (${examCrossCheck.zDelta >= 0 ? `+${examCrossCheck.zDelta}` : examCrossCheck.zDelta})`
+                          : ''}
                       </span>
                     )}
                     {(examCrossCheck.mistakeLoss > 0 || examCrossCheck.skillLoss > 0) && (

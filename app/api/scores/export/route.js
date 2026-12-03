@@ -82,6 +82,7 @@ export async function GET(req) {
           { v: '개념부족', s: 3 },
           { v: '접근실패', s: 3 },
           { v: '킬러오답', s: 3 },
+          { v: '취약 단원', s: 3 },
           { v: '선생님 메모', s: 3 },
         ],
       },
@@ -116,6 +117,7 @@ export async function GET(req) {
           { v: Number(eb.skill_concept) || 0, s: 4 },
           { v: Number(eb.skill_approach) || 0, s: 4 },
           { v: Number(eb.skill_killer) || 0, s: 4 },
+          { v: Array.isArray(sc.weak_units) ? sc.weak_units.join(', ') : '', s: 5 },
           { v: sc.memo || '', s: 5 },
         ],
       });
@@ -160,9 +162,9 @@ export async function GET(req) {
     const buffer = buildXlsxBuffer([
       {
         name: '성적_오답패인_백업',
-        cols: [12, 10, 14, 10, 32, 9, 9, 12, 10, 10, 9, 9, 10, 9, 9, 9, 9, 28],
+        cols: [12, 10, 14, 10, 32, 9, 9, 12, 10, 10, 9, 9, 10, 9, 9, 9, 9, 22, 28],
         rows: scoreRows,
-        merges: ['A1:R1', 'A2:R2'],
+        merges: ['A1:S1', 'A2:S2'],
         freezeRow: 4,
       },
       {

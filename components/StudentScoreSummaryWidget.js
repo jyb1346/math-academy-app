@@ -10,6 +10,9 @@ import {
   compareErrorTrends,
   findPreviousComparableExam,
   parseGradeCode,
+  detectDistortedDistribution,
+  analyzeObjectiveVsEssay,
+  aggregateWeakUnits,
 } from '@/lib/scoreUtils';
 
 export default function StudentScoreSummaryWidget({
@@ -85,6 +88,21 @@ export default function StudentScoreSummaryWidget({
         ? compareErrorTrends(prevComparableExam, activeExam)
         : null,
     [activeExam, prevComparableExam]
+  );
+
+  const distortedInfo = useMemo(
+    () => (activeExam ? detectDistortedDistribution(activeExam) : { isDistorted: false, message: '' }),
+    [activeExam]
+  );
+
+  const objEssayInfo = useMemo(
+    () => (activeExam ? analyzeObjectiveVsEssay(activeExam) : null),
+    [activeExam]
+  );
+
+  const cumulativeWeakUnits = useMemo(
+    () => aggregateWeakUnits(sortedExams).slice(0, 3),
+    [sortedExams]
   );
 
   if (!sortedExams || sortedExams.length === 0) {
@@ -283,6 +301,19 @@ export default function StudentScoreSummaryWidget({
                             : ''}
                         </div>
                       ) : null}
+                      {objEssayInfo && (
+                        <span
+                          className={`inline-block mt-1 text-[10px] font-extrabold px-2 py-0.5 rounded-md border whitespace-nowrap ${
+                            objEssayInfo.badge.includes('⚠️')
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : objEssayInfo.badge.includes('✅')
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {objEssayInfo.badge}
+                        </span>
+                      )}
                     </div>
                     {posInfo?.isMiddle ? (
                       <div className="flex flex-col items-end">
@@ -417,8 +448,48 @@ export default function StudentScoreSummaryWidget({
                     ? `과목 평균 ${activeExam.school_mean}점 기준 비교`
                     : '과목 평균 입력 시 시험 난이도 대비 위치가 표시됩니다'}
                 </p>
+                {distortedInfo?.isDistorted && (
+                  <p className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/90 text-[10.5px] font-bold text-amber-800 leading-snug">
+                    ⚠️ {distortedInfo.message}
+                  </p>
+                )}
               </div>
             </div>
+
+            {/* 취약 단원 점검 바 */}
+            {((Array.isArray(activeExam.weak_units) && activeExam.weak_units.length > 0) ||
+              cumulativeWeakUnits.length > 0) && (
+              <div className="bg-slate-50/70 rounded-2xl px-4 py-3 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-black text-slate-800 whitespace-nowrap">
+                    🏷️ 취약 단원 점검
+                  </span>
+                  {(Array.isArray(activeExam.weak_units) ? activeExam.weak_units : []).map((u) => (
+                    <span
+                      key={u}
+                      className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap"
+                    >
+                      #{u}
+                    </span>
+                  ))}
+                </div>
+                {cumulativeWeakUnits.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
+                      누적 집중 보완:
+                    </span>
+                    {cumulativeWeakUnits.map((item) => (
+                      <span
+                        key={item.unit}
+                        className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap"
+                      >
+                        {item.unit} ({item.count}회)
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* 7대 오답 감점 원인 및 직전 동종 시험 대비 변화 + 학생 맞춤 학습 처방 */}
             {(potInfo?.totalRecordedLost > 0 || errorTrend?.insights?.length > 0) && (

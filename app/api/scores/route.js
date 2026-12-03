@@ -282,6 +282,9 @@ function normalizeScoreRecord(input, existingId, teacherId) {
     percentile,
     standard_score: standardScore,
     error_breakdown: errorBreakdown,
+    weak_units: Array.isArray(input.weak_units)
+      ? input.weak_units.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+      : [],
     memo: (input.memo || '').trim(),
     updated_by: teacherId,
     created_at: input.created_at || now,

@@ -26,6 +26,10 @@ import {
   formatExamShortLabel,
   formatExamFullLabel,
   parseGradeCode,
+  WEAK_UNIT_TAGS,
+  detectDistortedDistribution,
+  analyzeObjectiveVsEssay,
+  aggregateWeakUnits,
 } from '@/lib/scoreUtils';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 import PromoteGradesModal from '@/components/PromoteGradesModal';
@@ -79,6 +83,7 @@ const INITIAL_EXAM_FORM = {
     skill_approach: '',
     skill_killer: '',
   },
+  weak_units: [],
   memo: '',
 };
 
@@ -496,6 +501,7 @@ export default function TeacherScoresPage() {
         skill_approach: eb.skill_approach || '',
         skill_killer: eb.skill_killer || '',
       },
+      weak_units: Array.isArray(exam.weak_units) ? exam.weak_units : [],
       memo: exam.memo || '',
     });
     setShowScoreModal(true);
@@ -801,6 +807,11 @@ export default function TeacherScoresPage() {
       (trend?.topPriorities || []).forEach((p) => {
         lines.push(`• [${p.rank}순위 과제 · ${p.label} (-${p.currVal}점)] ${p.action}`);
       });
+    }
+
+    if (Array.isArray(activeDetailExam.weak_units) && activeDetailExam.weak_units.length > 0) {
+      lines.push(`\n[취약 단원 태그]`);
+      lines.push(`• ${activeDetailExam.weak_units.join(', ')}`);
     }
 
     if (activeDetailExam.memo) {
@@ -1798,14 +1809,34 @@ export default function TeacherScoresPage() {
 
                               {(activeDetailExam.objective_score !== null && activeDetailExam.objective_score !== undefined ||
                                 activeDetailExam.essay_score !== null && activeDetailExam.essay_score !== undefined) && (
-                                <div className="mt-2 inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-600 tabular-nums">
-                                  <span>
-                                    객관식 {activeDetailExam.objective_score !== null && activeDetailExam.objective_score !== undefined ? `${activeDetailExam.objective_score}점` : '-'}
-                                  </span>
-                                  <span className="text-slate-300">·</span>
-                                  <span>
-                                    서술형 {activeDetailExam.essay_score !== null && activeDetailExam.essay_score !== undefined ? `${activeDetailExam.essay_score}점` : '-'}
-                                  </span>
+                                <div className="mt-2 space-y-1.5">
+                                  <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-600 tabular-nums">
+                                    <span>
+                                      객관식 {activeDetailExam.objective_score !== null && activeDetailExam.objective_score !== undefined ? `${activeDetailExam.objective_score}점` : '-'}
+                                    </span>
+                                    <span className="text-slate-300">·</span>
+                                    <span>
+                                      서술형 {activeDetailExam.essay_score !== null && activeDetailExam.essay_score !== undefined ? `${activeDetailExam.essay_score}점` : '-'}
+                                    </span>
+                                  </div>
+                                  {(() => {
+                                    const oe = analyzeObjectiveVsEssay(activeDetailExam);
+                                    if (!oe) return null;
+                                    return (
+                                      <p
+                                        className={`text-[11px] font-bold leading-snug ${
+                                          oe.badge.includes('⚠️')
+                                            ? 'text-amber-700'
+                                            : oe.badge.includes('✅')
+                                            ? 'text-emerald-700'
+                                            : 'text-slate-500'
+                                        }`}
+                                      >
+                                        <span className="font-black mr-1">[{oe.badge}]</span>
+                                        {oe.summary}
+                                      </p>
+                                    );
+                                  })()}
                                 </div>
                               )}
                             </div>
@@ -1996,9 +2027,66 @@ export default function TeacherScoresPage() {
                                 <span>학교 평균·표준편차 입력 시 상대 난이도가 분석됩니다</span>
                               )}
                             </div>
+                            {(() => {
+                              const dist = detectDistortedDistribution(activeDetailExam);
+                              if (!dist.isDistorted) return null;
+                              return (
+                                <div className="mt-2.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/90 text-[11px] font-bold text-amber-800 leading-snug">
+                                  ⚠️ {dist.message}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       )}
+
+                      {/* 2-2. 취약 단원 태그 & 누적 취약 단원 TOP 3 */}
+                      {activeDetailExam &&
+                        (() => {
+                          const currentUnits = Array.isArray(activeDetailExam.weak_units)
+                            ? activeDetailExam.weak_units
+                            : [];
+                          const cumulativeUnits = aggregateWeakUnits(studentExams).slice(0, 3);
+                          if (currentUnits.length === 0 && cumulativeUnits.length === 0) return null;
+                          return (
+                            <div className="bg-white rounded-2xl border border-slate-200/90 px-5 py-3.5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-black text-slate-800 whitespace-nowrap">
+                                  🏷️ 이번 시험 취약 단원
+                                </span>
+                                {currentUnits.length > 0 ? (
+                                  currentUnits.map((u) => (
+                                    <span
+                                      key={u}
+                                      className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap"
+                                    >
+                                      #{u}
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-slate-400">
+                                    미지정 (수정 버튼에서 선택 가능)
+                                  </span>
+                                )}
+                              </div>
+                              {cumulativeUnits.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
+                                    누적 약점 TOP:
+                                  </span>
+                                  {cumulativeUnits.map((item) => (
+                                    <span
+                                      key={item.unit}
+                                      className="text-[11px] font-extrabold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap"
+                                    >
+                                      {item.unit} ({item.count}회)
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                       {/* 3. 시간순 성적 변화 추이 차트 (영어 뱃지 및 잠재점수 제거) */}
                       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">
@@ -4485,6 +4573,49 @@ export default function TeacherScoresPage() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* 3-2. 취약 단원 태그 선택 (최대 3개) */}
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-black text-slate-900">
+                    🏷️ 취약 단원 태그 (선택 · 최대 3개)
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-400">
+                    선택됨 {(examForm.weak_units || []).length} / 3
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {WEAK_UNIT_TAGS.map((tag) => {
+                    const selected = (examForm.weak_units || []).includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() =>
+                          setExamForm((p) => {
+                            const prev = Array.isArray(p.weak_units) ? p.weak_units : [];
+                            if (prev.includes(tag)) {
+                              return { ...p, weak_units: prev.filter((t) => t !== tag) };
+                            }
+                            if (prev.length >= 3) {
+                              return p;
+                            }
+                            return { ...p, weak_units: [...prev, tag] };
+                          })
+                        }
+                        className={`text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl border transition cursor-pointer whitespace-nowrap ${
+                          selected
+                            ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
+                            : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {selected ? '✓ ' : '+ '}
+                        {tag}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

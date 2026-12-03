@@ -16,6 +16,7 @@ import StudentDiagnosticCard from '@/components/StudentDiagnosticCard';
 export default function StudentHomeworkTable({
   studentName = '학생',
   evaluations = [],
+  studentScores = [],
   isEditable = false,
   currentUserId = null,
   userRole = null,
@@ -43,11 +44,14 @@ export default function StudentHomeworkTable({
   // 🧠 선생님 전용: 학생 학습 상태 AI 정밀 진단 기간 범위 ('RECENT_4W' | 'ALL')
   const [diagnosticPeriodScope, setDiagnosticPeriodScope] = useState('RECENT_4W');
 
-  // 🧠 선생님 전용: 학생 학습 상태 AI 정밀 진단 계산
+  // 🧠 선생님 전용: 학생 학습 상태 AI 정밀 진단 계산 (내신/모의고사 성적 교차 연동 포함)
   const diagnostic = useMemo(() => {
     if (!isEditable) return null;
-    return analyzeStudentLearningState(evaluations, { periodScope: diagnosticPeriodScope });
-  }, [evaluations, isEditable, diagnosticPeriodScope]);
+    return analyzeStudentLearningState(evaluations, {
+      periodScope: diagnosticPeriodScope,
+      studentScores,
+    });
+  }, [evaluations, isEditable, diagnosticPeriodScope, studentScores]);
 
   // 1. 모든 평가 레코드에서 사용된 고유 교재명 목록 추출 및 최신 사용순 정렬
   const { tableRows, allBookNames, activeBookNames } = useMemo(() => {

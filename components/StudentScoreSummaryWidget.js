@@ -23,7 +23,9 @@ export default function StudentScoreSummaryWidget({
   const studentGradeParsed = useMemo(() => {
     return parseGradeCode(
       profile?.grade_code ||
-        (profile?.school_level === 'MIDDLE'
+        (profile?.school_level === 'ELEMENTARY'
+          ? `E${profile?.school_grade || 4}`
+          : profile?.school_level === 'MIDDLE'
           ? `M${profile?.school_grade || 1}`
           : `H${profile?.school_grade || 1}`)
     );
@@ -101,7 +103,9 @@ export default function StudentScoreSummaryWidget({
             {profile?.school_name && (
               <span className="text-[11px] bg-slate-100 text-slate-700 border border-slate-200 font-bold px-2.5 py-0.5 rounded-md whitespace-nowrap">
                 {profile.school_name} · {studentGradeParsed.label} (
-                {studentGradeParsed.school_level === 'MIDDLE'
+                {studentGradeParsed.school_level === 'ELEMENTARY'
+                  ? '초등부'
+                  : studentGradeParsed.school_level === 'MIDDLE'
                   ? '성취평가 A~E · 고교 5등급제 대비'
                   : `${gradeSystem}등급제`}
                 )

@@ -27,6 +27,7 @@ export default function StudentDiagnosticCard({
     causes,
     trend,
     achievement,
+    examCrossCheck,
     details,
     actionItems,
     parentConsultScript,
@@ -384,6 +385,40 @@ export default function StudentDiagnosticCard({
                   <span className="text-slate-600">과제 수행 결과가 실제 수업 이해도로 잘 이어지고 있습니다.</span>
                 )}
               </div>
+
+              {examCrossCheck && (
+                <div className="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200/80 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-black text-indigo-950">
+                      📈 내신·모의고사 성적 연동 ({examCrossCheck.latestExamTitle})
+                    </span>
+                    <span className="text-[11px] font-black px-2 py-0.5 rounded-lg bg-white text-indigo-700 border border-indigo-200 whitespace-nowrap">
+                      {examCrossCheck.crossBadge}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap text-[11.5px] font-extrabold text-slate-700">
+                    <span>최근 {examCrossCheck.latestScore}점</span>
+                    {examCrossCheck.latestGrade && <span>({examCrossCheck.latestGrade}등급)</span>}
+                    {examCrossCheck.scoreDelta !== null && (
+                      <span
+                        className={
+                          examCrossCheck.scoreDelta >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                        }
+                      >
+                        직전 대비 {examCrossCheck.scoreDelta >= 0 ? `+${examCrossCheck.scoreDelta}` : examCrossCheck.scoreDelta}점
+                      </span>
+                    )}
+                    {(examCrossCheck.mistakeLoss > 0 || examCrossCheck.skillLoss > 0) && (
+                      <span className="text-slate-500">
+                        · 실수감점 {examCrossCheck.mistakeLoss} / 실력감점 {examCrossCheck.skillLoss}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11.5px] font-semibold text-slate-700 leading-relaxed">
+                    {examCrossCheck.crossInsight}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 

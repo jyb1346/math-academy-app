@@ -140,8 +140,12 @@ export async function GET(req) {
       ? scores
       : scores.filter((sc) => allowedStudentIdSet.has(sc.student_id));
 
-    // 학생 목록에 학교 프로필 병합
-    const enrichedStudents = enrichStudentsWithProfiles(roster.students, studentProfiles);
+    // 학생 목록에 학교·퇴원 프로필 병합 후 재원생만 기본 노출 (includeWithdrawn=1 시 퇴원생 포함)
+    const includeWithdrawn = req.nextUrl?.searchParams?.get('includeWithdrawn') === '1';
+    const allEnrichedStudents = enrichStudentsWithProfiles(roster.students, studentProfiles);
+    const enrichedStudents = includeWithdrawn
+      ? allEnrichedStudents.filter((s) => !s.is_deleted)
+      : allEnrichedStudents.filter((s) => !s.is_withdrawn && !s.is_deleted);
 
     return NextResponse.json({
       scores: filteredScores,
@@ -305,6 +309,19 @@ export async function POST(req) {
     const action = body.action || 'SAVE_SCORE';
     const db = getSupabaseAdmin(req);
 
+    const isHeadOrAdmin = user.role === 'HEAD_TEACHER' || user.role === 'ADMIN';
+    let allowedStudentIdSet = null;
+    if (!isHeadOrAdmin) {
+      const roster = await fetchAccessibleStudentsAndClasses(db, user);
+      allowedStudentIdSet = new Set(roster.students.map((s) => String(s.id)));
+    }
+    const isStudentAllowed = (stId) =>
+      isHeadOrAdmin || (allowedStudentIdSet && allowedStudentIdSet.has(String(stId)));
+    const scopeScoresForResponse = (allScores) =>
+      isHeadOrAdmin
+        ? allScores
+        : (allScores || []).filter((sc) => allowedStudentIdSet.has(String(sc.student_id)));
+
     return await runWithStoreLock(async () => {
       const store = await loadScoreStore(db);
 
@@ -322,6 +339,9 @@ export async function POST(req) {
         } = body;
         if (!student_id) {
           return NextResponse.json({ error: '학생 ID가 필요합니다.' }, { status: 400 });
+        }
+        if (!isStudentAllowed(student_id)) {
+          return NextResponse.json({ error: '본인 담당 학생의 프로필만 수정할 수 있습니다.' }, { status: 403 });
         }
         const prev = store.studentProfiles[student_id] || {};
         const cleanSchool = (school_name ?? prev.school_name ?? '').trim();
@@ -386,7 +406,7 @@ export async function POST(req) {
         let updatedCount = 0;
 
         profiles.forEach((p) => {
-          if (!p.student_id) return;
+          if (!p.student_id || !isStudentAllowed(p.student_id)) return;
           const prev = store.studentProfiles[p.student_id] || {};
           const cleanSchool =
             p.school_name !== undefined ? String(p.school_name).trim() : prev.school_name || '';
@@ -441,7 +461,7 @@ export async function POST(req) {
           success: true,
           updatedCount,
           studentProfiles: store.studentProfiles,
-          scores: store.scores,
+          scores: scopeScoresForResponse(store.scores),
         });
       }
 
@@ -450,6 +470,9 @@ export async function POST(req) {
         const recordInput = body.score;
         if (!recordInput || !recordInput.student_id) {
           return NextResponse.json({ error: '학생 정보가 누락되었습니다.' }, { status: 400 });
+        }
+        if (!isStudentAllowed(recordInput.student_id)) {
+          return NextResponse.json({ error: '본인 담당 학생의 성적만 저장할 수 있습니다.' }, { status: 403 });
         }
 
         const prevProf = store.studentProfiles[recordInput.student_id] || {};
@@ -461,21 +484,24 @@ export async function POST(req) {
           grade_system: recordInput.grade_system ?? prevProf.grade_system,
         });
 
-        // 학생 프로필의 학교/학년도 함께 최신화
-        if (
-          recordInput.school_name ||
-          recordInput.school_grade ||
-          recordInput.school_level ||
-          recordInput.grade_code ||
-          recordInput.grade_system
-        ) {
+        // ⚠️ 과거 시험 입력 시 학생의 '현재 학년'을 과거 학년으로 덮어쓰지 않도록 보호:
+        // 프로필에 아직 학년이 비어있을 때만 초기 학년을 채우고, 이미 있으면 학교명이 비어있을 때만 학교명 보완
+        const hasExistingGrade = Boolean(prevProf.grade_code || prevProf.school_grade);
+        const inputSchoolTrimmed = (recordInput.school_name || '').trim();
+        if (!hasExistingGrade) {
           store.studentProfiles[recordInput.student_id] = {
             ...prevProf,
-            school_name: (recordInput.school_name || prevProf.school_name || '').trim(),
+            school_name: inputSchoolTrimmed || prevProf.school_name || '',
             school_level: normInput.school_level,
             school_grade: normInput.school_grade,
             grade_code: normInput.grade_code,
             grade_system: normInput.grade_system,
+            updated_at: new Date().toISOString(),
+          };
+        } else if (inputSchoolTrimmed && !prevProf.school_name) {
+          store.studentProfiles[recordInput.student_id] = {
+            ...prevProf,
+            school_name: inputSchoolTrimmed,
             updated_at: new Date().toISOString(),
           };
         }
@@ -573,7 +599,7 @@ export async function POST(req) {
         return NextResponse.json({
           success: true,
           score: normalized,
-          scores: store.scores,
+          scores: scopeScoresForResponse(store.scores),
           studentProfiles: store.studentProfiles,
         });
       }
@@ -591,10 +617,11 @@ export async function POST(req) {
         const normMeta = normalizeSchoolLevelAndGrade(examMeta);
         let savedCount = 0;
         let deletedCount = 0;
+        const deletedScoreIds = [];
         const schoolStatsMap = {};
 
         for (const row of rows) {
-          if (!row.student_id) continue;
+          if (!row.student_id || !isStudentAllowed(row.student_id)) continue;
 
           const prevProf = store.studentProfiles[row.student_id] || {};
           const rowNorm = normalizeSchoolLevelAndGrade({
@@ -605,23 +632,23 @@ export async function POST(req) {
             grade_system: row.grade_system ?? prevProf.grade_system,
           });
 
-          // 학교명/학년 프로필 업데이트
-          if (
-            row.school_name !== undefined ||
-            examMeta.school_grade ||
-            examMeta.grade_code ||
-            examMeta.school_level
-          ) {
+          // ⚠️ 과거 시험 일괄 입력 시 학생의 현재 학년 덮어쓰기 방지 (미지정일 때만 초기 채움, 학교명만 보완)
+          const hasExistingGrade = Boolean(prevProf.grade_code || prevProf.school_grade);
+          const cleanRowSchool = row.school_name !== undefined ? String(row.school_name).trim() : '';
+          if (!hasExistingGrade) {
             store.studentProfiles[row.student_id] = {
               ...prevProf,
-              school_name:
-                row.school_name !== undefined
-                  ? row.school_name.trim()
-                  : prevProf.school_name || '',
+              school_name: cleanRowSchool || prevProf.school_name || '',
               school_level: rowNorm.school_level,
               school_grade: rowNorm.school_grade,
               grade_code: rowNorm.grade_code,
               grade_system: rowNorm.grade_system,
+              updated_at: new Date().toISOString(),
+            };
+          } else if (cleanRowSchool && cleanRowSchool !== (prevProf.school_name || '')) {
+            store.studentProfiles[row.student_id] = {
+              ...prevProf,
+              school_name: cleanRowSchool,
               updated_at: new Date().toISOString(),
             };
           }
@@ -652,6 +679,7 @@ export async function POST(req) {
           // 기존에 성적이 있던 행인데 점수를 모두 비웠거나 삭제 표시한 경우 기존 성적 레코드 삭제
           if (!hasScoreData) {
             if (existingIdx >= 0) {
+              deletedScoreIds.push(store.scores[existingIdx].id);
               store.scores.splice(existingIdx, 1);
               deletedCount++;
             }
@@ -754,12 +782,12 @@ export async function POST(req) {
           });
         }
 
-        await saveScoreStore(db, store);
+        await saveScoreStore(db, store, { deletedScoreIds });
         return NextResponse.json({
           success: true,
           savedCount,
           deletedCount,
-          scores: store.scores,
+          scores: scopeScoresForResponse(store.scores),
           studentProfiles: store.studentProfiles,
         });
       }
@@ -773,10 +801,10 @@ export async function POST(req) {
 }
 
 /**
- * DELETE /api/scores?id=... — 성적 레코드 삭제
+ * DELETE /api/scores?id=... — 성적 레코드 삭제 (담당 학생 권한 검증 포함)
  */
 export async function DELETE(req) {
-  const { error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   try {
@@ -787,19 +815,34 @@ export async function DELETE(req) {
     }
 
     const db = getSupabaseAdmin(req);
+    const isHeadOrAdmin = user.role === 'HEAD_TEACHER' || user.role === 'ADMIN';
+    let allowedStudentIdSet = null;
+    if (!isHeadOrAdmin) {
+      const roster = await fetchAccessibleStudentsAndClasses(db, user);
+      allowedStudentIdSet = new Set(roster.students.map((s) => String(s.id)));
+    }
+
     return await runWithStoreLock(async () => {
       const store = await loadScoreStore(db);
-      const beforeLen = store.scores.length;
-      store.scores = store.scores.filter((sc) => sc.id !== id);
+      const targetScore = store.scores.find((sc) => sc.id === id);
 
-      if (store.scores.length === beforeLen) {
+      if (!targetScore) {
         return NextResponse.json({ error: '해당 성적 기록을 찾을 수 없습니다.' }, { status: 404 });
       }
+      if (!isHeadOrAdmin && !allowedStudentIdSet.has(String(targetScore.student_id))) {
+        return NextResponse.json({ error: '본인 담당 학생의 성적만 삭제할 수 있습니다.' }, { status: 403 });
+      }
 
-      await saveScoreStore(db, store);
+      store.scores = store.scores.filter((sc) => sc.id !== id);
+      await saveScoreStore(db, store, { deletedScoreIds: [id] });
+
+      const scopedScores = isHeadOrAdmin
+        ? store.scores
+        : store.scores.filter((sc) => allowedStudentIdSet.has(String(sc.student_id)));
+
       return NextResponse.json({
         success: true,
-        scores: store.scores,
+        scores: scopedScores,
       });
     });
   } catch (err) {

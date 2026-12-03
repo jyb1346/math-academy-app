@@ -37,6 +37,23 @@ export default function TeacherEvalPage() {
   const [todayParsedRecord, setTodayParsedRecord] = useState(null);
   const [loadingPrevEval, setLoadingPrevEval] = useState(false);
   const [actionToast, setActionToast] = useState('');
+  const [allStudentScores, setAllStudentScores] = useState([]);
+
+  // 📈 AI 학습 진단 교차 연동용 내신/모의고사 성적 백그라운드 로드
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/scores')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json && Array.isArray(json.scores)) {
+          setAllStudentScores(json.scores);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   
   // 공통 평가 일자
   const [evalDate, setEvalDate] = useState(new Date().toISOString().split('T')[0]);
@@ -3054,6 +3071,7 @@ export default function TeacherEvalPage() {
               <StudentHomeworkTable
                 studentName={currentStudentName}
                 evaluations={studentEvals}
+                studentScores={allStudentScores.filter((sc) => String(sc.student_id) === String(selectedStudentId))}
                 isEditable={true}
                 currentUserId={user?.id}
                 userRole={user?.role}
@@ -3085,6 +3103,7 @@ export default function TeacherEvalPage() {
             }}
             students={inspectionStudents.length > 0 ? inspectionStudents : students}
             classAllEvals={inspectionAllEvals.length > 0 ? inspectionAllEvals : classAllEvals}
+            allScores={allStudentScores}
             isLoading={inspectionLoading}
             onStatusChange={handleModalHomeworkStatusChange}
             onBulkUpdateStudentStatus={handleBulkUpdateStudentHomeworkStatus}
@@ -3134,6 +3153,7 @@ export default function TeacherEvalPage() {
                   <StudentHomeworkTable
                     studentName={homeworkModalStudent.name}
                     evaluations={mergedModalEvals.filter((e) => e.student_id === homeworkModalStudent.student_id)}
+                    studentScores={allStudentScores.filter((sc) => String(sc.student_id) === String(homeworkModalStudent.student_id))}
                     isEditable={true}
                     currentUserId={user?.id}
                     userRole={user?.role}

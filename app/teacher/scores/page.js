@@ -11,6 +11,7 @@ import {
   ALL_MATH_SUBJECTS,
   HIGH_SCHOOL_GRADES,
   SCHOOL_GRADE_OPTIONS,
+  ALL_GRADE_OPTIONS,
   ERROR_REASON_CATEGORIES,
   isMiddleSchoolRecord,
   getMiddleSchoolAchievement,
@@ -27,6 +28,7 @@ import {
   parseGradeCode,
 } from '@/lib/scoreUtils';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
+import PromoteGradesModal from '@/components/PromoteGradesModal';
 
 function getDefaultSubjectByGradeCode(gradeCode, examCategory = 'INTERNAL') {
   if (examCategory === 'MOCK') return '모의고사 (공통)';
@@ -86,6 +88,7 @@ export default function TeacherScoresPage() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [showPromoteModal, setShowPromoteModal] = useState(false);
 
   // 데이터 상태
   const [students, setStudents] = useState([]);
@@ -1262,26 +1265,46 @@ export default function TeacherScoresPage() {
             </div>
           </div>
 
-          {/* 상단 모드 전환 탭 (모바일 2×2 격자 / 데스크탑 플렉스) */}
-          <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-100 p-1 rounded-xl w-full sm:w-auto border border-slate-200/60">
-            {[
-              { id: 'STUDENT_ANALYSIS', label: '학생별 성적 리포트' },
-              { id: 'BATCH_INPUT', label: '시험별 일괄 입력' },
-              { id: 'PROFILE_SETUP', label: '학교·학년 일괄 설정' },
-              { id: 'SCHOOL_STATS', label: '학교별 난이도 관리' },
-            ].map((t) => (
+          {/* 상단 모드 전환 탭 + 엑셀 백업 & 일괄 진급 */}
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            <a
+              href="/api/scores/export"
+              download
+              className="text-xs font-extrabold px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition whitespace-nowrap shadow-2xs"
+              title="등록된 전체 성적 및 오답 패인을 엑셀(.xlsx)로 백업합니다"
+            >
+              📥 성적 엑셀 백업
+            </a>
+            {(user?.role === 'HEAD_TEACHER' || user?.role === 'ADMIN') && (
               <button
-                key={t.id}
-                onClick={() => setMainTab(t.id)}
-                className={`text-xs font-bold px-2.5 sm:px-3.5 py-2 rounded-lg transition whitespace-nowrap text-center ${
-                  mainTab === t.id
-                    ? 'bg-white text-slate-900 shadow-2xs font-extrabold'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
+                type="button"
+                onClick={() => setShowPromoteModal(true)}
+                className="text-xs font-extrabold px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition whitespace-nowrap shadow-2xs cursor-pointer"
+                title="새 학기 진급 시 재원생 학년을 일괄 진급합니다 (고1 5등급제 자동 유지)"
               >
-                {t.label}
+                🎓 일괄 진급
               </button>
-            ))}
+            )}
+            <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-100 p-1 rounded-xl w-full sm:w-auto border border-slate-200/60">
+              {[
+                { id: 'STUDENT_ANALYSIS', label: '학생별 성적 리포트' },
+                { id: 'BATCH_INPUT', label: '시험별 일괄 입력' },
+                { id: 'PROFILE_SETUP', label: '학교·학년 일괄 설정' },
+                { id: 'SCHOOL_STATS', label: '학교별 난이도 관리' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setMainTab(t.id)}
+                  className={`text-xs font-bold px-2.5 sm:px-3.5 py-2 rounded-lg transition whitespace-nowrap text-center ${
+                    mainTab === t.id
+                      ? 'bg-white text-slate-900 shadow-2xs font-extrabold'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </header>
@@ -2797,7 +2820,7 @@ export default function TeacherScoresPage() {
                   type="number"
                   value={batchMeta.exam_year}
                   onChange={(e) =>
-                    setBatchMeta((p) => ({ ...p, exam_year: Number(e.target.value) || 2026 }))
+                    setBatchMeta((p) => ({ ...p, exam_year: Number(e.target.value) || new Date().getFullYear() }))
                   }
                   className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-800"
                 />
@@ -3519,7 +3542,9 @@ export default function TeacherScoresPage() {
                           <select
                             value={
                               row.grade_code ||
-                              (row.school_level === 'MIDDLE'
+                              (row.school_level === 'ELEMENTARY'
+                                ? `E${row.school_grade || 4}`
+                                : row.school_level === 'MIDDLE'
                                 ? `M${row.school_grade || 1}`
                                 : `H${row.school_grade || 1}`)
                             }
@@ -3538,7 +3563,7 @@ export default function TeacherScoresPage() {
                             }}
                             className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 font-black text-slate-800"
                           >
-                            {SCHOOL_GRADE_OPTIONS.map((g) => (
+                            {ALL_GRADE_OPTIONS.map((g) => (
                               <option key={g.code} value={g.code}>
                                 {g.label}
                               </option>
@@ -3692,6 +3717,16 @@ export default function TeacherScoresPage() {
         )}
       </main>
 
+      {/* 🎓 모달: 새 학기 학년 일괄 진급 */}
+      <PromoteGradesModal
+        isOpen={showPromoteModal}
+        onClose={() => setShowPromoteModal(false)}
+        students={students}
+        onSuccess={() => {
+          fetchScoreData(false);
+        }}
+      />
+
       {/* =====================================================================
           모달: 개별 학생 시험 성적 & 6대 패인 등록/수정
          ===================================================================== */}
@@ -3727,7 +3762,7 @@ export default function TeacherScoresPage() {
                     type="number"
                     value={examForm.exam_year}
                     onChange={(e) =>
-                      setExamForm((p) => ({ ...p, exam_year: Number(e.target.value) || 2026 }))
+                      setExamForm((p) => ({ ...p, exam_year: Number(e.target.value) || new Date().getFullYear() }))
                     }
                     className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3 py-2 font-black text-slate-900 focus:border-indigo-500 focus:outline-hidden"
                   />

@@ -24,6 +24,7 @@ export default function ClassHomeworkInspectionModal({
   onSelectClass,
   students = [],
   classAllEvals = [],
+  allScores = [],
   onStatusChange,
   onBulkUpdateStudentStatus,
   onBulkUpdateStudentAllPending,
@@ -31,8 +32,9 @@ export default function ClassHomeworkInspectionModal({
   showToast,
   isLoading = false,
 }) {
-  // 1. 과제가 부여된 과거/현재 수업 날짜 목록 추출 (최신순 정렬 + 선택된 반 필터링)
+  // 1. 과제가 부여된 과거/현재 수업 날짜 목록 추출 (모달 닫혀 있을 땐 연산 생략)
   const availableDates = useMemo(() => {
+    if (!isOpen) return [];
     const datesMap = new Map();
     (classAllEvals || []).forEach((ev) => {
       if (selectedClassId && selectedClassId !== 'ALL' && !isEvalMatchingClass(ev, selectedClassId)) {
@@ -45,7 +47,7 @@ export default function ClassHomeworkInspectionModal({
     });
 
     return Array.from(datesMap.keys()).sort((a, b) => new Date(b) - new Date(a));
-  }, [classAllEvals, selectedClassId]);
+  }, [isOpen, classAllEvals, selectedClassId]);
 
   // 2. 검사 범위 필터: 'ALL' (모든 날짜 누적 통합) | 'YYYY-MM-DD' (특정 날짜)
   const [selectedDateFilter, setSelectedDateFilter] = useState('ALL');
@@ -97,9 +99,9 @@ export default function ClassHomeworkInspectionModal({
   // 7. 검색어 (학생 이름 또는 반 이름)
   const [searchQuery, setSearchQuery] = useState('');
 
-  // 8. 학생별 과제 데이터 및 AI 정밀 학습 상태 집계 (O(N) 해시맵 그룹핑으로 렌더링 속도 최적화)
+  // 8. 학생별 과제 데이터 및 AI 정밀 학습 상태 집계 (모달 닫혀 있을 땐 연산 생략, O(N) 해시맵 그룹핑)
   const studentInspectionRows = useMemo(() => {
-    if (!students || students.length === 0) return [];
+    if (!isOpen || !students || students.length === 0) return [];
 
     const evalsByStudentMap = new Map();
     (classAllEvals || []).forEach((ev) => {
@@ -111,12 +113,22 @@ export default function ClassHomeworkInspectionModal({
       evalsByStudentMap.set(ev.student_id, list);
     });
 
+    const scoresByStudentMap = new Map();
+    (allScores || []).forEach((sc) => {
+      const sid = String(sc.student_id);
+      const list = scoresByStudentMap.get(sid) || [];
+      list.push(sc);
+      scoresByStudentMap.set(sid, list);
+    });
+
     return students.map((st) => {
       const studentEvals = evalsByStudentMap.get(st.id) || [];
+      const studentScores = scoresByStudentMap.get(String(st.id)) || [];
 
-      // 🧠 학생 기록 기반 AI 학습 상태 정밀 진단 실행 (최근 4주 집중 or 전체 누적)
+      // 🧠 학생 기록 + 시험 성적 기반 AI 학습 상태 정밀 진단 실행
       const diagnostic = analyzeStudentLearningState(studentEvals, {
         periodScope: diagnosticPeriodScope,
+        studentScores,
       });
 
       // 과제가 부여된 평가들을 최신순 정렬
@@ -199,7 +211,7 @@ export default function ClassHomeworkInspectionModal({
         hasIncomplete,
       };
     });
-  }, [students, classAllEvals, selectedDateFilter, excludeLatestHomework, diagnosticPeriodScope]);
+  }, [isOpen, students, classAllEvals, selectedClassId, allScores, selectedDateFilter, excludeLatestHomework, diagnosticPeriodScope]);
 
   // 9. 통계 계산
   const stats = useMemo(() => {

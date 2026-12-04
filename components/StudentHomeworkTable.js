@@ -18,11 +18,16 @@ export default function StudentHomeworkTable({
   isEditable = false,
   currentUserId = null,
   userRole = null,
+  ownedClassIds = [],
   usedBooks = [],
   onStatusChange,
   onUpdateEvaluation,
   onDeleteEvaluation,
 }) {
+  const ownedClassIdSet = useMemo(
+    () => new Set((ownedClassIds || []).map((cid) => String(cid))),
+    [ownedClassIds]
+  );
   // 모달 수정 상태: { isOpen, evalId, rawDate, formattedDate, lessonProgress, books: [{ id, name, range, status }] }
   const [editingRow, setEditingRow] = useState(null);
   const [newBookNameInModal, setNewBookNameInModal] = useState('');
@@ -426,7 +431,12 @@ export default function StudentHomeworkTable({
               {displayedRows.map((row, idx) => {
                 const canEditThisRow =
                   isEditable &&
-                  Boolean(currentUserId && (!row.teacherId || String(row.teacherId) === String(currentUserId)));
+                  Boolean(
+                    currentUserId &&
+                      (!row.teacherId ||
+                        String(row.teacherId) === String(currentUserId) ||
+                        (row.classId && ownedClassIdSet.has(String(row.classId))))
+                  );
                 const isEven = idx % 2 === 1;
                 const rowBg = isEven ? 'bg-slate-50/70' : 'bg-white';
 
@@ -598,7 +608,12 @@ export default function StudentHomeworkTable({
           {displayedRows.map((row, idx) => {
             const canEditThisRow =
               isEditable &&
-              Boolean(currentUserId && (!row.teacherId || String(row.teacherId) === String(currentUserId)));
+              Boolean(
+                currentUserId &&
+                  (!row.teacherId ||
+                    String(row.teacherId) === String(currentUserId) ||
+                    (row.classId && ownedClassIdSet.has(String(row.classId))))
+              );
             const activeBooksInThisRow = (row.rawHomeworkBooks || []).filter(
               (b) => b.name && b.name.trim() && b.range && b.range !== '-'
             );

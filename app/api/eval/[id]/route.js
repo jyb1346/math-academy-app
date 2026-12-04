@@ -1,23 +1,54 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { parseEvaluationRecord } from '@/lib/evalUtils';
 
 async function loadOwnedEval(db, id, userId) {
   const { data: existing, error } = await db
     .from('daily_evaluations')
-    .select('id, teacher_id')
+    .select('id, teacher_id, student_id, teacher_comment')
     .eq('id', id)
     .maybeSingle();
 
   if (error) return { error: NextResponse.json({ error: error.message }, { status: 500 }) };
   if (!existing) return { error: NextResponse.json({ error: '기록을 찾을 수 없습니다.' }, { status: 404 }) };
 
-  // 🛑 원장님 예외 없이 오직 해당 레코드를 작성한 담당 강사 본인만 수정/삭제 가능
-  if (existing.teacher_id !== userId) {
-    return { error: NextResponse.json({ error: '본인이 작성한 기록만 수정/삭제할 수 있습니다.' }, { status: 403 }) };
+  // 1) 최초 작성자 본인은 항상 허용
+  if (existing.teacher_id === userId) {
+    return { existing };
   }
 
-  return { existing };
+  // 2) 반 인계로 담당 선생님이 바뀐 경우: 해당 평가가 속한 반의 현재 담당 선생님에게 허용 (원장 일괄 예외 없음)
+  const parsed = parseEvaluationRecord(existing);
+  if (parsed?.classId) {
+    const { data: cls } = await db
+      .from('classes')
+      .select('id, teacher_id')
+      .eq('id', parsed.classId)
+      .maybeSingle();
+    if (cls && String(cls.teacher_id) === String(userId)) {
+      return { existing };
+    }
+  } else if (existing.student_id) {
+    // 구버전(반 태그 없음) 기록: 현재 이 학생의 반을 맡고 있고, 기존 작성자가 더 이상 이 학생의 어떤 반도 맡지 않을 때 허용
+    const { data: csRows } = await db
+      .from('class_students')
+      .select('class_id')
+      .eq('student_id', existing.student_id);
+    const classIds = (csRows || []).map((r) => r.class_id).filter(Boolean);
+    if (classIds.length > 0) {
+      const { data: clsRows } = await db
+        .from('classes')
+        .select('id, teacher_id')
+        .in('id', classIds);
+      const teacherIds = new Set((clsRows || []).map((c) => String(c.teacher_id || '')));
+      if (teacherIds.has(String(userId)) && !teacherIds.has(String(existing.teacher_id || ''))) {
+        return { existing };
+      }
+    }
+  }
+
+  return { error: NextResponse.json({ error: '본인이 작성했거나 현재 담당 중인 반의 기록만 수정/삭제할 수 있습니다.' }, { status: 403 }) };
 }
 
 // PATCH /api/eval/[id] — 과제 상태 인라인 변경 / 진도·교재 수정 (teacher_comment 갱신)

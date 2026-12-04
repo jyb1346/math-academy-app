@@ -25,6 +25,10 @@ export default function AdminDashboard() {
   const [editingClassId, setEditingClassId] = useState(null);
   const [editingClassName, setEditingClassName] = useState('');
   const [savingClassName, setSavingClassName] = useState(false);
+  const [changingTeacherClass, setChangingTeacherClass] = useState(null);
+  const [targetClassTeacherId, setTargetClassTeacherId] = useState('');
+  const [syncClassStudentsTeacher, setSyncClassStudentsTeacher] = useState(true);
+  const [savingClassTeacher, setSavingClassTeacher] = useState(false);
 
   // 🎯 학생 반 일괄 배정 모달
   const [assignTargetClass, setAssignTargetClass] = useState(null);
@@ -206,6 +210,47 @@ export default function AdminDashboard() {
       alert(`반 이름 수정 실패: ${err.message}`);
     } finally {
       setSavingClassName(false);
+    }
+  };
+
+  // 반 담당 선생님 변경 모달 열기
+  const openChangeClassTeacherModal = (cls) => {
+    setChangingTeacherClass(cls);
+    setTargetClassTeacherId(cls.teacher_id || (allTeachers[0]?.id ?? ''));
+    setSyncClassStudentsTeacher(true);
+  };
+
+  // 반 담당 선생님 변경 저장
+  const handleSaveClassTeacher = async (e) => {
+    e.preventDefault();
+    if (!changingTeacherClass || !targetClassTeacherId) {
+      return alert('변경할 담당 선생님을 선택해 주세요.');
+    }
+    setSavingClassTeacher(true);
+    try {
+      const res = await fetch(`/api/admin/classes/${changingTeacherClass.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          teacherId: targetClassTeacherId,
+          syncStudentsTeacher: syncClassStudentsTeacher,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '담당 선생님 변경 실패');
+
+      const newTeacher = allTeachers.find((t) => t.id === targetClassTeacherId);
+      const syncMsg =
+        syncClassStudentsTeacher && data.syncedStudentCount > 0
+          ? `\n(소속 학생 ${data.syncedStudentCount}명의 직속 담당 선생님도 함께 변경되었습니다.)`
+          : '';
+      alert(`[${changingTeacherClass.name}] 반의 담당 선생님이 ${newTeacher?.name || ''} 선생님으로 변경되었습니다.${syncMsg}`);
+      setChangingTeacherClass(null);
+      fetchAdminData(user.id);
+    } catch (err) {
+      alert(`담당 선생님 변경 실패: ${err.message}`);
+    } finally {
+      setSavingClassTeacher(false);
     }
   };
 
@@ -897,21 +942,28 @@ export default function AdminDashboard() {
                       <span className="text-[10px] text-indigo-600 font-bold">담당: {teacherObj?.name || '미지정'}T</span>
                     </div>
                     {editingClassId !== cls.id && (
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openChangeClassTeacherModal(cls)}
+                          className="text-xs text-emerald-600 font-bold hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          담당변경
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
                             setEditingClassId(cls.id);
                             setEditingClassName(cls.name || '');
                           }}
-                          className="text-xs text-indigo-600 font-bold hover:underline cursor-pointer"
+                          className="text-xs text-indigo-600 font-bold hover:underline cursor-pointer whitespace-nowrap"
                         >
                           이름수정
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDeleteClass(cls.id, cls.name)}
-                          className="text-xs text-rose-500 font-bold hover:underline cursor-pointer"
+                          className="text-xs text-rose-500 font-bold hover:underline cursor-pointer whitespace-nowrap"
                         >
                           삭제
                         </button>
@@ -2014,6 +2066,99 @@ export default function AdminDashboard() {
         students={activeStudents}
         onSuccess={() => fetchAdminData(user?.id)}
       />
+
+      {/* 👨‍🏫 모달 6: 반 담당 선생님 변경 (인계) */}
+      {changingTeacherClass && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+          onClick={() => !savingClassTeacher && setChangingTeacherClass(null)}
+        >
+          <div
+            className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl border border-slate-100 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-black text-slate-900">👨‍🏫 반 담당 선생님 변경</h3>
+                <p className="text-xs text-slate-500 font-semibold mt-0.5">
+                  📘 {changingTeacherClass.name} (현재 담당:{' '}
+                  {allTeachers.find((t) => t.id === changingTeacherClass.teacher_id)?.name || '미지정'}T)
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingClassTeacher}
+                onClick={() => setChangingTeacherClass(null)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-lg px-2 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveClassTeacher} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">
+                  새로운 담당 선생님 선택
+                </label>
+                <select
+                  value={targetClassTeacherId}
+                  onChange={(e) => setTargetClassTeacherId(e.target.value)}
+                  className="w-full p-3 bg-indigo-50/60 border border-indigo-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500"
+                >
+                  {allTeachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.role === 'HEAD_TEACHER' ? '👑' : '👨‍🏫'} {t.name} 선생님
+                      {t.id === changingTeacherClass.teacher_id ? ' (현재 담당)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {(() => {
+                const enrolledCount = classStudents.filter(
+                  (cs) => cs.class_id === changingTeacherClass.id
+                ).length;
+                return (
+                  <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={syncClassStudentsTeacher}
+                      onChange={(e) => setSyncClassStudentsTeacher(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-indigo-600 rounded"
+                    />
+                    <div className="space-y-1">
+                      <span className="text-xs font-extrabold text-slate-800 block">
+                        이 반 소속 학생({enrolledCount}명)의 직속 담당(Q&A)도 함께 변경
+                      </span>
+                      <span className="text-[11px] text-slate-500 font-medium leading-relaxed block">
+                        정규반 인계 시 체크를 유지하면 학생 Q&A와 교무실도 새 선생님께 함께 넘어갑니다. 특강반처럼 학생별 담임이 따로 있으면 체크를 해제하세요.
+                      </span>
+                    </div>
+                  </label>
+                );
+              })()}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingClassTeacher}
+                  onClick={() => setChangingTeacherClass(null)}
+                  className="w-1/2 bg-slate-100 hover:bg-slate-200 text-slate-600 py-3 rounded-2xl text-xs font-bold cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingClassTeacher}
+                  className="w-1/2 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-2xl text-xs font-bold shadow-md transition cursor-pointer disabled:opacity-60"
+                >
+                  {savingClassTeacher ? '변경 중...' : '담당 변경 저장'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
     </div>
   );

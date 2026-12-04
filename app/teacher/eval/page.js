@@ -3075,6 +3075,7 @@ export default function TeacherEvalPage() {
                 isEditable={true}
                 currentUserId={user?.id}
                 userRole={user?.role}
+                ownedClassIds={classes.map((c) => c.id)}
                 usedBooks={studentUniqueBooks}
                 onStatusChange={handleInlineHomeworkStatusChange}
                 onUpdateEvaluation={handleUpdateEvaluation}
@@ -3157,6 +3158,7 @@ export default function TeacherEvalPage() {
                     isEditable={true}
                     currentUserId={user?.id}
                     userRole={user?.role}
+                    ownedClassIds={classes.map((c) => c.id)}
                     usedBooks={extractAllUniqueBookNamesFromEvaluations(mergedModalEvals.filter((e) => e.student_id === homeworkModalStudent.student_id))}
                     onStatusChange={handleModalHomeworkStatusChange}
                     onUpdateEvaluation={handleModalUpdateEvaluation}

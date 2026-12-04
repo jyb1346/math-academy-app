@@ -28,6 +28,7 @@ export default function AdminDashboard() {
   const [changingTeacherClass, setChangingTeacherClass] = useState(null);
   const [targetClassTeacherId, setTargetClassTeacherId] = useState('');
   const [syncClassStudentsTeacher, setSyncClassStudentsTeacher] = useState(true);
+  const [syncClassEvalsTeacher, setSyncClassEvalsTeacher] = useState(true);
   const [savingClassTeacher, setSavingClassTeacher] = useState(false);
 
   // 🎯 학생 반 일괄 배정 모달
@@ -218,6 +219,7 @@ export default function AdminDashboard() {
     setChangingTeacherClass(cls);
     setTargetClassTeacherId(cls.teacher_id || (allTeachers[0]?.id ?? ''));
     setSyncClassStudentsTeacher(true);
+    setSyncClassEvalsTeacher(true);
   };
 
   // 반 담당 선생님 변경 저장
@@ -234,16 +236,21 @@ export default function AdminDashboard() {
         body: JSON.stringify({
           teacherId: targetClassTeacherId,
           syncStudentsTeacher: syncClassStudentsTeacher,
+          syncClassEvals: syncClassEvalsTeacher,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '담당 선생님 변경 실패');
 
       const newTeacher = allTeachers.find((t) => t.id === targetClassTeacherId);
-      const syncMsg =
-        syncClassStudentsTeacher && data.syncedStudentCount > 0
-          ? `\n(소속 학생 ${data.syncedStudentCount}명의 직속 담당 선생님도 함께 변경되었습니다.)`
-          : '';
+      const extraLines = [];
+      if (syncClassStudentsTeacher && data.syncedStudentCount > 0) {
+        extraLines.push(`• 소속 학생 ${data.syncedStudentCount}명의 직속 담당 선생님도 함께 변경되었습니다.`);
+      }
+      if (syncClassEvalsTeacher && data.syncedEvalCount > 0) {
+        extraLines.push(`• 이 반의 기존 숙제·평가 기록 ${data.syncedEvalCount}건도 함께 인계되었습니다.`);
+      }
+      const syncMsg = extraLines.length > 0 ? `\n\n${extraLines.join('\n')}` : '';
       alert(`[${changingTeacherClass.name}] 반의 담당 선생님이 ${newTeacher?.name || ''} 선생님으로 변경되었습니다.${syncMsg}`);
       setChangingTeacherClass(null);
       fetchAdminData(user.id);
@@ -2137,6 +2144,23 @@ export default function AdminDashboard() {
                   </label>
                 );
               })()}
+
+              <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={syncClassEvalsTeacher}
+                  onChange={(e) => setSyncClassEvalsTeacher(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-emerald-600 rounded"
+                />
+                <div className="space-y-1">
+                  <span className="text-xs font-extrabold text-emerald-900 block">
+                    이 반의 기존 숙제·평가 기록도 새 담당 선생님께 인계
+                  </span>
+                  <span className="text-[11px] text-emerald-700 font-medium leading-relaxed block">
+                    이전 선생님이 남긴 미완료 숙제를 새 담당 선생님이 바로 완료 체크하고 이어서 관리할 수 있습니다.
+                  </span>
+                </div>
+              </label>
 
               <div className="flex gap-2 pt-1">
                 <button

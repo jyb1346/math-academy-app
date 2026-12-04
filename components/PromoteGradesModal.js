@@ -29,6 +29,7 @@ export default function PromoteGradesModal({ isOpen, onClose, students = [], onS
         const rule = PROMOTE_MAP[code] || null;
         const currentSys = Number(st.grade_system) === 5 ? 5 : Number(st.grade_system) === 9 ? 9 : rule?.defaultSys || 5;
         const nextSys = rule ? (rule.keepSystem ? currentSys : rule.defaultSys) : currentSys;
+        const clearsSchool = code === 'E6' || code === 'M3';
         return {
           ...st,
           currentCode: code,
@@ -37,6 +38,7 @@ export default function PromoteGradesModal({ isOpen, onClose, students = [], onS
           nextCode: rule?.nextCode || null,
           nextLabel: rule?.nextLabel || '졸업/유지',
           nextSystem: nextSys,
+          clearsSchool,
         };
       })
       .filter((c) => c.canPromote);
@@ -64,7 +66,7 @@ export default function PromoteGradesModal({ isOpen, onClose, students = [], onS
     }
     if (
       !confirm(
-        `선택한 ${selectedIds.length}명의 학생을 1학년씩 일괄 진급시키겠습니까?\n\n※ 현 고1(5등급제) 학생은 고2로 올라가도 5등급제가 그대로 유지됩니다.`
+        `선택한 ${selectedIds.length}명의 학생을 1학년씩 일괄 진급시키겠습니까?\n\n※ 초6→중1, 중3→고1 진급 학생은 기존 학교명이 자동으로 초기화됩니다.\n※ 현 고1(5등급제) 학생은 고2로 올라가도 5등급제가 그대로 유지됩니다.`
       )
     ) {
       return;
@@ -100,7 +102,7 @@ export default function PromoteGradesModal({ isOpen, onClose, students = [], onS
               <span>새 학기 학년 일괄 진급</span>
             </h3>
             <p className="text-xs text-slate-500 font-medium mt-0.5">
-              선택한 재원생의 학년을 1학년씩 올립니다. 현 고1(5등급제)은 고2 진급 시에도 5등급제가 유지됩니다.
+              선택한 재원생의 학년을 1학년씩 올립니다. 초6→중1·중3→고1은 기존 학교명이 자동 초기화되며, 현 고1(5등급제)은 고2 진급 시에도 5등급제가 유지됩니다.
             </p>
           </div>
           <button
@@ -174,8 +176,13 @@ export default function PromoteGradesModal({ isOpen, onClose, students = [], onS
                       {c.nextLabel}
                     </span>
                     {c.nextCode?.startsWith('H') && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
                         {c.nextSystem}등급제
+                      </span>
+                    )}
+                    {c.clearsSchool && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
+                        학교 초기화
                       </span>
                     )}
                   </div>

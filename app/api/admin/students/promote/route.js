@@ -38,12 +38,15 @@ export async function POST(req) {
       const next = getNextPromotedGrade(prev);
       if (!next) continue; // 고3(H3)은 자동 진급 제외
 
+      const isSchoolLevelChanged = beforeNorm.school_level !== next.school_level;
+
       store.studentProfiles[id] = {
         ...prev,
         school_level: next.school_level,
         school_grade: next.school_grade,
         grade_code: next.grade_code,
         grade_system: next.grade_system,
+        ...(isSchoolLevelChanged ? { school_name: '' } : {}),
         updated_at: nowIso,
       };
       promotedCount++;
@@ -52,6 +55,7 @@ export async function POST(req) {
         from: beforeNorm.grade_label,
         to: next.grade_label,
         gradeSystem: next.grade_system,
+        schoolCleared: isSchoolLevelChanged,
       });
     }
 

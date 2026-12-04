@@ -6,6 +6,7 @@ import { logout } from '@/lib/useSession';
 import PushSubscribersModal from '@/components/PushSubscribersModal';
 import WithdrawStudentModal from '@/components/WithdrawStudentModal';
 import WithdrawnRecordModal from '@/components/WithdrawnRecordModal';
+import PromoteGradesModal from '@/components/PromoteGradesModal';
 
 export default function AdminDashboard() {
   const [user, setUser] = useState(null);
@@ -42,6 +43,7 @@ export default function AdminDashboard() {
   const [studentArchiveTab, setStudentArchiveTab] = useState('ACTIVE'); // 'ACTIVE' | 'WITHDRAWN'
   const [withdrawTargetStudent, setWithdrawTargetStudent] = useState(null);
   const [viewingWithdrawnStudent, setViewingWithdrawnStudent] = useState(null);
+  const [showPromoteModal, setShowPromoteModal] = useState(false);
 
   // ⚡ 학년·학교 빠른 편집 & 다중 선택 일괄 적용 상태 (1번 + 2번 통합)
   const [quickProfileMode, setQuickProfileMode] = useState(false);
@@ -1039,18 +1041,29 @@ export default function AdminDashboard() {
                 </button>
               </div>
               {studentArchiveTab === 'ACTIVE' && (
-                <button
-                  type="button"
-                  onClick={() => setQuickProfileMode((prev) => !prev)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 cursor-pointer shadow-2xs ${
-                    quickProfileMode
-                      ? 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-200'
-                      : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
-                  }`}
-                >
-                  <span>⚡</span>
-                  <span>{quickProfileMode ? '학년·학교 빠른 설정 닫기' : '학년·학교 빠른 일괄 설정'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowPromoteModal(true)}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 cursor-pointer shadow-2xs bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 whitespace-nowrap"
+                    title="새 학기 진급 시 재원생 학년을 1학년씩 일괄 진급합니다 (고1 5등급제 자동 유지)"
+                  >
+                    <span>🎓</span>
+                    <span>새 학기 일괄 진급</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickProfileMode((prev) => !prev)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap ${
+                      quickProfileMode
+                        ? 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-200'
+                        : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                    }`}
+                  >
+                    <span>⚡</span>
+                    <span>{quickProfileMode ? '학년·학교 빠른 설정 닫기' : '학년·학교 빠른 일괄 설정'}</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -2038,6 +2051,14 @@ export default function AdminDashboard() {
       <WithdrawnRecordModal
         student={viewingWithdrawnStudent}
         onClose={() => setViewingWithdrawnStudent(null)}
+      />
+
+      {/* 🎓 모달 5: 새 학기 학년 일괄 진급 */}
+      <PromoteGradesModal
+        isOpen={showPromoteModal}
+        onClose={() => setShowPromoteModal(false)}
+        students={activeStudents}
+        onSuccess={() => fetchAdminData(user?.id)}
       />
 
       {/* 👨‍🏫 모달 5: 반 담당 선생님 변경 (인계) */}

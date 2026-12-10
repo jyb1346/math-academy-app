@@ -7,6 +7,7 @@ import PushSubscribersModal from '@/components/PushSubscribersModal';
 import WithdrawStudentModal from '@/components/WithdrawStudentModal';
 import WithdrawnRecordModal from '@/components/WithdrawnRecordModal';
 import PromoteGradesModal from '@/components/PromoteGradesModal';
+import { canAccessScoresFeature } from '@/lib/scoresAccess';
 
 export default function AdminDashboard() {
   const [user, setUser] = useState(null);
@@ -737,6 +738,14 @@ export default function AdminDashboard() {
           </div>
 
           <div className="flex items-center gap-2 overflow-x-auto lg:overflow-visible lg:flex-wrap lg:justify-end pb-0.5 lg:pb-0 scrollbar-none">
+            {canAccessScoresFeature(user) && (
+              <button
+                onClick={() => router.push('/teacher/scores')}
+                className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-3.5 py-2 rounded-xl transition shadow-xs whitespace-nowrap shrink-0"
+              >
+                📈 중·고등 성적 추이
+              </button>
+            )}
             <button
               onClick={() => setShowPushModal(true)}
               className="text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold px-3.5 py-2 rounded-xl transition border border-emerald-200 whitespace-nowrap shrink-0"
@@ -2068,7 +2077,7 @@ export default function AdminDashboard() {
         onSuccess={() => fetchAdminData(user?.id)}
       />
 
-      {/* 👨‍🏫 모달 5: 반 담당 선생님 변경 (인계) */}
+      {/* 👨‍🏫 모달 6: 반 담당 선생님 변경 (인계) */}
       {changingTeacherClass && (
         <div
           className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50"

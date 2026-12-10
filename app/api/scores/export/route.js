@@ -4,11 +4,15 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, enrichStudentsWithProfiles, getTodayKSTDate } from '@/lib/scoreStore';
 import { getExamSortOrder, formatExamFullLabel } from '@/lib/scoreUtils';
 import { buildXlsxBuffer } from '@/lib/xlsxBuilder';
+import { canAccessScoresFeature } from '@/lib/scoresAccess';
 
 // GET /api/scores/export — 전체 성적 및 오답 패인 엑셀(.xlsx) 백업 다운로드
 export async function GET(req) {
   const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
+  if (!canAccessScoresFeature(user)) {
+    return NextResponse.json({ error: '현재 비공개 준비 중인 기능입니다.' }, { status: 403 });
+  }
 
   try {
     const db = getSupabaseAdmin(req);

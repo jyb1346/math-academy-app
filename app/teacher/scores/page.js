@@ -33,6 +33,7 @@ import {
 } from '@/lib/scoreUtils';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 import PromoteGradesModal from '@/components/PromoteGradesModal';
+import { canAccessScoresFeature } from '@/lib/scoresAccess';
 
 function getDefaultSubjectByGradeCode(gradeCode, examCategory = 'INTERNAL') {
   if (examCategory === 'MOCK') return '모의고사 (공통)';
@@ -170,6 +171,10 @@ export default function TeacherScoresPage() {
         const meData = await meRes.json();
         if (!meData.user || (meData.user.role !== 'TEACHER' && meData.user.role !== 'HEAD_TEACHER' && meData.user.role !== 'ADMIN')) {
           router.push('/login');
+          return;
+        }
+        if (!canAccessScoresFeature(meData.user)) {
+          router.replace('/teacher/dashboard');
           return;
         }
         setUser(meData.user);

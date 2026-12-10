@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { canAccessScoresFeature, canViewStudentScoresWidget } from '@/lib/scoresAccess';
 import { calculateAutoGrade } from '@/lib/scoreUtils';
 import {
   loadScoreStore,
@@ -102,6 +103,20 @@ async function fetchAccessibleStudentsAndClasses(db, user) {
 export async function GET(req) {
   const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN', 'STUDENT']);
   if (error) return error;
+
+  if (user.role === 'STUDENT' && !canViewStudentScoresWidget(user)) {
+    return NextResponse.json({ scores: [], profile: {} });
+  }
+  if (user.role !== 'STUDENT' && !canAccessScoresFeature(user)) {
+    return NextResponse.json({
+      scores: [],
+      studentProfiles: {},
+      students: [],
+      classes: [],
+      classStudents: [],
+      teachers: [],
+    });
+  }
 
   try {
     const db = getSupabaseAdmin(req);
@@ -306,6 +321,9 @@ function runWithStoreLock(taskFn) {
 export async function POST(req) {
   const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
+  if (!canAccessScoresFeature(user)) {
+    return NextResponse.json({ error: '현재 비공개 준비 중인 기능입니다.' }, { status: 403 });
+  }
 
   try {
     const body = await req.json();
@@ -809,6 +827,9 @@ export async function POST(req) {
 export async function DELETE(req) {
   const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
+  if (!canAccessScoresFeature(user)) {
+    return NextResponse.json({ error: '현재 비공개 준비 중인 기능입니다.' }, { status: 403 });
+  }
 
   try {
     const { searchParams } = new URL(req.url);

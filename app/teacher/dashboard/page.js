@@ -10,6 +10,7 @@ import ChangePasswordModal from '@/components/ChangePasswordModal';
 import WithdrawStudentModal from '@/components/WithdrawStudentModal';
 import WithdrawnRecordModal from '@/components/WithdrawnRecordModal';
 import { logout } from '@/lib/useSession';
+import { canAccessScoresFeature } from '@/lib/scoresAccess';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 import { isParentReplyUnread, markParentReplyCheckedInComment } from '@/lib/evalUtils';
 
@@ -905,14 +906,16 @@ export default function TeacherDashboard() {
 
           {/* 2층: 액션 버튼 그룹 (넓은 화면에서는 줄바꿈 없이/자연스럽게, 모바일에선 가로 스크롤) */}
           <div className="flex items-center gap-2 overflow-x-auto lg:overflow-visible lg:flex-wrap lg:justify-end pb-0.5 pt-1 lg:pt-0 scrollbar-none">
-            <button
-              onClick={() => router.push('/teacher/scores')}
-              className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-3.5 py-2 rounded-xl transition shadow-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              title="중·고등 내신 및 모의고사 성적 추이·패인 분석 센터 열기"
-            >
-              <span>📈</span>
-              <span>중·고등 성적 추이</span>
-            </button>
+            {canAccessScoresFeature(user) && (
+              <button
+                onClick={() => router.push('/teacher/scores')}
+                className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-3.5 py-2 rounded-xl transition shadow-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title="중·고등 내신 및 모의고사 성적 추이·패인 분석 센터 열기"
+              >
+                <span>📈</span>
+                <span>중·고등 성적 추이</span>
+              </button>
+            )}
 
             <button
               onClick={() => router.push('/teacher/timer')}
@@ -1201,29 +1204,31 @@ export default function TeacherDashboard() {
           )}
 
           {/* 📈 중·고등 수학 내신·모의고사 성적 추이 & 패인 분석 배너 + 피드백 내역 바로가기 */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div
-              onClick={() => router.push('/teacher/scores')}
-              className="flex-1 bg-gradient-to-r from-indigo-900 via-indigo-800 to-emerald-900 text-white px-5 py-3.5 rounded-2xl shadow-md cursor-pointer hover:opacity-95 transition flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3">
-                <span className="text-2xl">📈</span>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-black">
-                      중·고등 내신 · 모의고사 성적 추이 & 패인 분석 센터
-                    </span>
-                    <span className="text-[10px] bg-emerald-400 text-slate-950 font-black px-2 py-0.5 rounded-full">
-                      NEW
-                    </span>
+          <div className={`flex flex-col sm:flex-row items-stretch sm:items-center gap-3 ${canAccessScoresFeature(user) ? 'justify-between' : 'justify-end'}`}>
+            {canAccessScoresFeature(user) && (
+              <div
+                onClick={() => router.push('/teacher/scores')}
+                className="flex-1 bg-gradient-to-r from-indigo-900 via-indigo-800 to-emerald-900 text-white px-5 py-3.5 rounded-2xl shadow-md cursor-pointer hover:opacity-95 transition flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl">📈</span>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-black">
+                        중·고등 내신 · 모의고사 성적 추이 & 패인 분석 센터
+                      </span>
+                      <span className="text-[10px] bg-emerald-400 text-slate-950 font-black px-2 py-0.5 rounded-full">
+                        NEW
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-indigo-100/90 font-medium">
+                      중등 성취도(A~E)·고교 환산 등급 · 고등 내신/모의고사 등급 · 오답 패인 진단 및 맞춤 처방
+                    </p>
                   </div>
-                  <p className="text-[11px] text-indigo-100/90 font-medium">
-                    중등 성취도(A~E)·고교 환산 등급 · 고등 내신/모의고사 등급 · 오답 패인 진단 및 맞춤 처방
-                  </p>
                 </div>
+                <span className="text-lg font-black text-white/80 shrink-0">열기 →</span>
               </div>
-              <span className="text-lg font-black text-white/80 shrink-0">열기 →</span>
-            </div>
+            )}
 
             <button
               onClick={() =>

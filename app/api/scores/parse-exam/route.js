@@ -173,7 +173,8 @@ export async function POST(req) {
       .join('\n');
 
     const ai = new GoogleGenAI({ apiKey });
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-4-neon'];
+    // 빠른 응답(3~8초)과 안정성을 위해 gemini-3.5-flash-lite 우선 사용, 실패 시 gemini-4-hydrogen 자동 전환
+    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
     let interaction = null;
     let usedModel = candidateModels[0];
     let lastErr = null;
@@ -181,7 +182,7 @@ export async function POST(req) {
     for (const modelName of candidateModels) {
       try {
         usedModel = modelName;
-        interaction = await ai.interactions.create({
+        const callPromise = ai.interactions.create({
           model: modelName,
           store: false,
           input: [{ type: 'text', text: prompt }, ...mediaParts],
@@ -191,18 +192,24 @@ export async function POST(req) {
             schema: EXAM_PAPER_JSON_SCHEMA,
           },
         });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('504 TIMEOUT')), 25000)
+        );
+        interaction = await Promise.race([callPromise, timeoutPromise]);
         break;
       } catch (callErr) {
         lastErr = callErr;
         const msg = String(callErr?.message || '');
         const isTransient =
           msg.includes('503') ||
+          msg.includes('504') ||
+          msg.includes('TIMEOUT') ||
           msg.includes('429') ||
           msg.includes('high demand') ||
           msg.includes('UNAVAILABLE') ||
           msg.includes('RESOURCE_EXHAUSTED');
         if (!isTransient) throw callErr;
-        console.warn(`Gemini model ${modelName} busy, falling back...`, msg);
+        console.warn(`Gemini model ${modelName} busy/slow, falling back...`, msg);
       }
     }
 

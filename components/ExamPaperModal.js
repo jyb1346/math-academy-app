@@ -100,6 +100,54 @@ export default function ExamPaperModal({
 
   if (!isOpen) return null;
 
+  // 이미지 자동 압축 헬퍼 (스마트폰 고화질 사진 -> Vercel 4.5MB 제한 내로 최적화)
+  const compressImageFile = (file) =>
+    new Promise((resolve) => {
+      if (!file || !String(file.type || '').startsWith('image/')) {
+        resolve(file);
+        return;
+      }
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const MAX_DIM = 1600;
+        let { width, height } = img;
+        if (width > MAX_DIM || height > MAX_DIM) {
+          if (width >= height) {
+            height = Math.round((height * MAX_DIM) / width);
+            width = MAX_DIM;
+          } else {
+            width = Math.round((width * MAX_DIM) / height);
+            height = MAX_DIM;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (blob && blob.size < file.size) {
+              resolve(new File([blob], file.name.replace(/\.\w+$/, '.jpg'), { type: 'image/jpeg' }));
+            } else {
+              resolve(file);
+            }
+          },
+          'image/jpeg',
+          0.78
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      };
+      img.src = url;
+    });
+
   // ✨ AI 시험지 사진/PDF 자동 분석
   const handleParseWithAI = async () => {
     if (!aiFiles || aiFiles.length === 0) {
@@ -108,8 +156,17 @@ export default function ExamPaperModal({
     setParsingAi(true);
     setAiNotes('');
     try {
+      const processedFiles = await Promise.all(aiFiles.map((f) => compressImageFile(f)));
+      const totalBytes = processedFiles.reduce((acc, f) => acc + (f?.size || 0), 0);
+      if (totalBytes > 4.2 * 1024 * 1024) {
+        alert(
+          `업로드 파일 총 용량(${(totalBytes / 1024 / 1024).toFixed(1)}MB)이 서버 제한(4.2MB)을 초과합니다.\nPDF 용량이 크다면 시험지 페이지 사진(JPG/PNG)으로 올려주시거나 페이지 수를 줄여서 시도해 주세요.`
+        );
+        return;
+      }
+
       const fd = new FormData();
-      aiFiles.forEach((f) => fd.append('files', f));
+      processedFiles.forEach((f) => fd.append('files', f));
       fd.append('school_name', schoolName);
       fd.append('grade_code', gradeCode);
       fd.append('subject', subject);
@@ -118,8 +175,20 @@ export default function ExamPaperModal({
         method: 'POST',
         body: fd,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'AI 분석 실패');
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        if (res.status === 413) {
+          throw new Error('파일 용량이 너무 큽니다. 사진 장수를 줄이거나 해상도를 낮춰 다시 시도해 주세요.');
+        }
+        if (res.status === 504 || res.status === 502 || res.status === 500) {
+          throw new Error('AI 분석 시간이 초과되었거나 서버가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요.');
+        }
+        throw new Error(`서버 응답 오류 (HTTP ${res.status})`);
+      }
+      if (!res.ok) throw new Error(data?.error || 'AI 분석 실패');
 
       if (!Array.isArray(data.questions) || data.questions.length === 0) {
         alert('문항을 찾지 못했습니다. 사진이 선명한지 확인 후 다시 시도해 주세요.');

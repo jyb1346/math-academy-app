@@ -9,13 +9,6 @@ import {
   parseGradeCode,
 } from '@/lib/scoreUtils';
 
-const DIFFICULTY_OPTIONS = [
-  { value: 'LOW', label: '하 (기본)', badge: 'bg-slate-100 text-slate-700' },
-  { value: 'MEDIUM', label: '중 (유형)', badge: 'bg-sky-50 text-sky-700' },
-  { value: 'HIGH', label: '상 (심화)', badge: 'bg-amber-50 text-amber-800' },
-  { value: 'KILLER', label: '최상 (킬러)', badge: 'bg-rose-50 text-rose-700' },
-];
-
 export default function ExamPaperModal({
   isOpen,
   onClose,
@@ -46,7 +39,6 @@ export default function ExamPaperModal({
   const [rangeStart, setRangeStart] = useState('1');
   const [rangeEnd, setRangeEnd] = useState('5');
   const [rangeUnit, setRangeUnit] = useState(WEAK_UNIT_TAGS[0]);
-  const [rangeDiff, setRangeDiff] = useState('MEDIUM');
 
   const [saving, setSaving] = useState(false);
 
@@ -263,7 +255,6 @@ export default function ExamPaperModal({
         points: pts,
         unit_tag: WEAK_UNIT_TAGS[0],
         topic: '',
-        difficulty: i < objNums.length * 0.35 ? 'LOW' : i < objNums.length * 0.75 ? 'MEDIUM' : 'HIGH',
       })),
       ...essayNums.map((pts, i) => ({
         q_no: `서${i + 1}`,
@@ -271,7 +262,6 @@ export default function ExamPaperModal({
         points: pts,
         unit_tag: '서술형·증명',
         topic: '',
-        difficulty: i === essayNums.length - 1 ? 'KILLER' : 'HIGH',
       })),
     ];
     setQuestions(next);
@@ -289,7 +279,7 @@ export default function ExamPaperModal({
       prev.map((q, idx) => {
         const num = parseInt(String(q.q_no).replace(/[^0-9]/g, ''), 10) || idx + 1;
         if (q.q_type === 'OBJECTIVE' && num >= s && num <= e) {
-          return { ...q, unit_tag: rangeUnit, difficulty: rangeDiff };
+          return { ...q, unit_tag: rangeUnit };
         }
         return q;
       })
@@ -313,7 +303,6 @@ export default function ExamPaperModal({
           points: qType === 'ESSAY' ? 6 : 4,
           unit_tag: qType === 'ESSAY' ? '서술형·증명' : WEAK_UNIT_TAGS[0],
           topic: '',
-          difficulty: 'MEDIUM',
         },
       ];
     });
@@ -466,7 +455,7 @@ export default function ExamPaperModal({
               <div>
                 <h4 className="text-xs sm:text-sm font-black text-indigo-950 flex items-center gap-1.5">
                   <span>✨</span>
-                  <span>시험지 사진 / PDF 올리면 AI가 문항·배점·단원·난이도 자동 추출</span>
+                  <span>시험지 사진 / PDF 올리면 AI가 문항·배점·단원·유형 자동 추출</span>
                 </h4>
                 <p className="text-[11px] text-indigo-700/90 font-medium mt-0.5">
                   시험지 PDF 1개 또는 앞·뒷면 사진 여러 장(JPG/PNG, 최대 10장)을 선택해 주세요.
@@ -638,17 +627,6 @@ export default function ExamPaperModal({
                   </option>
                 ))}
               </select>
-              <select
-                value={rangeDiff}
-                onChange={(e) => setRangeDiff(e.target.value)}
-                className="border border-slate-300 rounded-md px-2 py-1 font-bold text-slate-700"
-              >
-                {DIFFICULTY_OPTIONS.map((d) => (
-                  <option key={d.value} value={d.value}>
-                    {d.label}
-                  </option>
-                ))}
-              </select>
               <button
                 type="button"
                 onClick={handleApplyRange}
@@ -674,7 +652,6 @@ export default function ExamPaperModal({
                     <th className="py-2 px-2 text-right whitespace-nowrap">배점</th>
                     <th className="py-2 px-2 text-left whitespace-nowrap">단원 태그</th>
                     <th className="py-2 px-2 text-left whitespace-nowrap">세부 유형 (선택)</th>
-                    <th className="py-2 px-2 text-left whitespace-nowrap">난이도</th>
                     <th className="py-2 px-2 text-center whitespace-nowrap">삭제</th>
                   </tr>
                 </thead>
@@ -730,21 +707,8 @@ export default function ExamPaperModal({
                           placeholder="예: 합성함수 그래프"
                           value={q.topic || ''}
                           onChange={(e) => handleUpdateQuestion(idx, 'topic', e.target.value)}
-                          className="w-36 sm:w-44 bg-white border border-slate-200 rounded-lg px-2 py-1 font-semibold text-slate-700"
+                          className="w-40 sm:w-52 bg-white border border-slate-200 rounded-lg px-2 py-1 font-semibold text-slate-700"
                         />
-                      </td>
-                      <td className="py-1.5 px-2">
-                        <select
-                          value={q.difficulty || 'MEDIUM'}
-                          onChange={(e) => handleUpdateQuestion(idx, 'difficulty', e.target.value)}
-                          className="bg-white border border-slate-200 rounded-lg px-2 py-1 font-bold text-slate-700"
-                        >
-                          {DIFFICULTY_OPTIONS.map((d) => (
-                            <option key={d.value} value={d.value}>
-                              {d.label}
-                            </option>
-                          ))}
-                        </select>
                       </td>
                       <td className="py-1.5 px-2 text-center">
                         <button

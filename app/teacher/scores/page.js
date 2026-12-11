@@ -1375,7 +1375,7 @@ export default function TeacherScoresPage() {
                 setShowExamPaperModal(true);
               }}
               className="text-xs font-extrabold px-3 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 transition whitespace-nowrap shadow-2xs cursor-pointer"
-              title="학교 시험지 사진/PDF를 올려 AI로 문항별 배점·단원·난이도를 자동 추출합니다"
+              title="학교 시험지 사진/PDF를 올려 AI로 문항별 배점·단원·유형을 자동 추출합니다"
             >
               ✨ 시험지 문항표 ({examPapers.length})
             </button>

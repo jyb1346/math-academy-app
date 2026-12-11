@@ -3,13 +3,6 @@
 import { useMemo } from 'react';
 import { ERROR_REASON_CATEGORIES } from '@/lib/scoreUtils';
 
-const DIFF_LABELS = {
-  LOW: '하',
-  MEDIUM: '중',
-  HIGH: '상',
-  KILLER: '킬러',
-};
-
 /**
  * 📝 등록된 학교 시험지(문항표)에서 학생이 틀린 문항과 오답 원인을 클릭 체크하면
  * 원점수 · 객관식/서술형 득점 · 7대 오답 감점 · 취약 단원 TOP 3를 자동 계산해 주는 패널
@@ -119,12 +112,7 @@ export default function ExamWrongItemPicker({
     if (wrongMap.has(key)) {
       next = (wrongItems || []).filter((w) => String(w.q_no) !== key);
     } else {
-      const defaultReason =
-        q.q_type === 'ESSAY'
-          ? 'mistake_essay'
-          : q.difficulty === 'KILLER'
-          ? 'skill_killer'
-          : 'skill_approach';
+      const defaultReason = q.q_type === 'ESSAY' ? 'mistake_essay' : 'skill_approach';
       next = [
         ...(wrongItems || []),
         {
@@ -135,7 +123,6 @@ export default function ExamWrongItemPicker({
           reason_key: defaultReason,
           unit_tag: q.unit_tag || '',
           topic: q.topic || '',
-          difficulty: q.difficulty || 'MEDIUM',
         },
       ];
     }
@@ -223,9 +210,6 @@ export default function ExamWrongItemPicker({
                   <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
                     {w.unit_tag}
                     {w.topic ? ` · ${w.topic}` : ''}
-                  </span>
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 whitespace-nowrap">
-                    {DIFF_LABELS[w.difficulty] || '중'}
                   </span>
                 </div>
 

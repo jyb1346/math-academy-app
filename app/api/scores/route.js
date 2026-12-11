@@ -111,6 +111,7 @@ export async function GET(req) {
     return NextResponse.json({
       scores: [],
       studentProfiles: {},
+      examPapers: [],
       students: [],
       classes: [],
       classStudents: [],
@@ -142,7 +143,7 @@ export async function GET(req) {
       });
     }
 
-    const [{ scores, studentProfiles }, roster] = await Promise.all([
+    const [{ scores, studentProfiles, examPapers }, roster] = await Promise.all([
       loadScoreStore(db),
       fetchAccessibleStudentsAndClasses(db, user),
     ]);
@@ -165,6 +166,7 @@ export async function GET(req) {
     return NextResponse.json({
       scores: filteredScores,
       studentProfiles,
+      examPapers: examPapers || [],
       students: enrichedStudents,
       classes: roster.classes,
       classStudents: roster.classStudents,
@@ -299,6 +301,21 @@ function normalizeScoreRecord(input, existingId, teacherId) {
     error_breakdown: errorBreakdown,
     weak_units: Array.isArray(input.weak_units)
       ? input.weak_units.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+      : [],
+    exam_paper_id: input.exam_paper_id ? String(input.exam_paper_id) : null,
+    wrong_items: Array.isArray(input.wrong_items)
+      ? input.wrong_items
+          .map((item) => ({
+            q_no: String(item?.q_no || '').trim(),
+            q_type: item?.q_type === 'ESSAY' ? 'ESSAY' : 'OBJECTIVE',
+            points: Number(item?.points) || 0,
+            lost_points: Number(item?.lost_points) || 0,
+            reason_key: String(item?.reason_key || '').trim(),
+            unit_tag: String(item?.unit_tag || '').trim(),
+            topic: String(item?.topic || '').trim(),
+            difficulty: String(item?.difficulty || 'MEDIUM').trim(),
+          }))
+          .filter((item) => item.q_no && item.lost_points > 0)
       : [],
     memo: (input.memo || '').trim(),
     updated_by: teacherId,
@@ -810,6 +827,88 @@ export async function POST(req) {
           deletedCount,
           scores: scopeScoresForResponse(store.scores),
           studentProfiles: store.studentProfiles,
+          examPapers: store.examPapers || [],
+        });
+      }
+
+      // 6. 학교별 시험지(문항표) 템플릿 저장 (신규 / 수정)
+      if (action === 'SAVE_EXAM_PAPER') {
+        const paperInput = body.examPaper || {};
+        const schoolName = String(paperInput.school_name || '').trim();
+        if (!schoolName) {
+          return NextResponse.json({ error: '학교명을 입력해 주세요.' }, { status: 400 });
+        }
+        const rawQuestions = Array.isArray(paperInput.questions) ? paperInput.questions : [];
+        const normalizedQuestions = rawQuestions
+          .map((q, idx) => ({
+            q_no: String(q?.q_no || idx + 1).trim(),
+            q_type: q?.q_type === 'ESSAY' ? 'ESSAY' : 'OBJECTIVE',
+            points: Number((Number(q?.points) || 0).toFixed(2)),
+            unit_tag: String(q?.unit_tag || '').trim(),
+            topic: String(q?.topic || '').trim(),
+            difficulty: ['LOW', 'MEDIUM', 'HIGH', 'KILLER'].includes(q?.difficulty)
+              ? q.difficulty
+              : 'MEDIUM',
+          }))
+          .filter((q) => q.q_no && q.points > 0);
+
+        if (normalizedQuestions.length === 0) {
+          return NextResponse.json({ error: '최소 1개 이상의 문항과 배점을 입력해 주세요.' }, { status: 400 });
+        }
+
+        const normLevel = normalizeSchoolLevelAndGrade(paperInput);
+        const now = new Date().toISOString();
+        const paperId =
+          paperInput.id || `paper_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const totalPoints = Number(
+          normalizedQuestions.reduce((acc, q) => acc + q.points, 0).toFixed(2)
+        );
+
+        const paperRecord = {
+          id: paperId,
+          school_name: schoolName,
+          exam_year: Number(paperInput.exam_year) || new Date().getFullYear(),
+          grade_code: normLevel.grade_code,
+          school_level: normLevel.school_level,
+          school_grade: normLevel.school_grade,
+          exam_category: paperInput.exam_category === 'MOCK' ? 'MOCK' : 'INTERNAL',
+          exam_period: paperInput.exam_period || '1_MID',
+          subject: String(paperInput.subject || '').trim() || '수학',
+          questions: normalizedQuestions,
+          total_points: totalPoints,
+          updated_by: user.id,
+          created_at: paperInput.created_at || now,
+          updated_at: now,
+        };
+
+        store.examPapers = Array.isArray(store.examPapers) ? store.examPapers : [];
+        const existingIdx = store.examPapers.findIndex((p) => p.id === paperId);
+        if (existingIdx >= 0) {
+          paperRecord.created_at = store.examPapers[existingIdx].created_at || now;
+          store.examPapers[existingIdx] = paperRecord;
+        } else {
+          store.examPapers.push(paperRecord);
+        }
+
+        await saveScoreStore(db, store);
+        return NextResponse.json({
+          success: true,
+          examPaper: paperRecord,
+          examPapers: store.examPapers,
+        });
+      }
+
+      // 7. 학교별 시험지(문항표) 삭제
+      if (action === 'DELETE_EXAM_PAPER') {
+        const paperId = String(body.examPaperId || '').trim();
+        if (!paperId) {
+          return NextResponse.json({ error: '삭제할 시험지 ID가 필요합니다.' }, { status: 400 });
+        }
+        store.examPapers = (store.examPapers || []).filter((p) => p.id !== paperId);
+        await saveScoreStore(db, store, { deletedExamPaperIds: [paperId] });
+        return NextResponse.json({
+          success: true,
+          examPapers: store.examPapers,
         });
       }
 

@@ -33,6 +33,8 @@ import {
 } from '@/lib/scoreUtils';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 import PromoteGradesModal from '@/components/PromoteGradesModal';
+import ExamPaperModal from '@/components/ExamPaperModal';
+import ExamWrongItemPicker from '@/components/ExamWrongItemPicker';
 import { canAccessScoresFeature } from '@/lib/scoresAccess';
 
 function getDefaultSubjectByGradeCode(gradeCode, examCategory = 'INTERNAL') {
@@ -85,6 +87,8 @@ const INITIAL_EXAM_FORM = {
     skill_killer: '',
   },
   weak_units: [],
+  exam_paper_id: null,
+  wrong_items: [],
   memo: '',
 };
 
@@ -95,6 +99,10 @@ export default function TeacherScoresPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showPromoteModal, setShowPromoteModal] = useState(false);
+  const [examPapers, setExamPapers] = useState([]);
+  const [showExamPaperModal, setShowExamPaperModal] = useState(false);
+  const [editingExamPaper, setEditingExamPaper] = useState(null);
+  const [examPaperModalMeta, setExamPaperModalMeta] = useState({});
 
   // 데이터 상태
   const [students, setStudents] = useState([]);
@@ -202,6 +210,9 @@ export default function TeacherScoresPage() {
     setClassStudents(data.classStudents || []);
     setScores(data.scores || []);
     setStudentProfiles(data.studentProfiles || {});
+    if (Array.isArray(data.examPapers)) {
+      setExamPapers(data.examPapers);
+    }
 
     if (stList.length > 0 && !selectedStudentId) {
       setSelectedStudentId(stList[0].id);
@@ -507,6 +518,8 @@ export default function TeacherScoresPage() {
         skill_killer: eb.skill_killer || '',
       },
       weak_units: Array.isArray(exam.weak_units) ? exam.weak_units : [],
+      exam_paper_id: exam.exam_paper_id || null,
+      wrong_items: Array.isArray(exam.wrong_items) ? exam.wrong_items : [],
       memo: exam.memo || '',
     });
     setShowScoreModal(true);
@@ -531,6 +544,64 @@ export default function TeacherScoresPage() {
     );
     return match || null;
   }, [scores, profileSchoolName, examForm.exam_category, examForm.exam_year, examForm.school_level, examForm.school_grade, examForm.exam_period, examForm.subject]);
+
+  // 모달에서 같은 학교·학년·시험의 등록된 시험지(문항표) 자동 매칭
+  const matchedExamPaperForModal = useMemo(() => {
+    if (examForm.exam_category !== 'INTERNAL') return null;
+    if (examForm.exam_paper_id) {
+      const byId = examPapers.find((p) => p.id === examForm.exam_paper_id);
+      if (byId) return byId;
+    }
+    const schoolName = (profileSchoolName || '').trim();
+    if (!schoolName) return null;
+
+    const exact = examPapers.find(
+      (p) =>
+        p.school_name === schoolName &&
+        Number(p.exam_year) === Number(examForm.exam_year) &&
+        p.grade_code === examForm.grade_code &&
+        p.exam_period === examForm.exam_period &&
+        p.subject === examForm.subject
+    );
+    if (exact) return exact;
+
+    return (
+      examPapers.find(
+        (p) =>
+          p.school_name === schoolName &&
+          Number(p.exam_year) === Number(examForm.exam_year) &&
+          p.grade_code === examForm.grade_code &&
+          p.exam_period === examForm.exam_period
+      ) || null
+    );
+  }, [
+    examPapers,
+    profileSchoolName,
+    examForm.exam_category,
+    examForm.exam_paper_id,
+    examForm.exam_year,
+    examForm.grade_code,
+    examForm.exam_period,
+    examForm.subject,
+  ]);
+
+  const handleDeleteExamPaper = async (paper) => {
+    if (!confirm(`[${paper.school_name} ${paper.exam_year} ${paper.grade_code} ${paper.subject}] 시험지 문항표를 삭제하시겠습니까?`)) {
+      return;
+    }
+    try {
+      const res = await fetch('/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'DELETE_EXAM_PAPER', examPaperId: paper.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '삭제 실패');
+      setExamPapers(data.examPapers || []);
+    } catch (err) {
+      alert(`삭제 실패: ${err.message}`);
+    }
+  };
 
   // 모달에서 '1학기 최종(합산)' 또는 '2학기 최종(합산)' 선택 시 해당 학기 중간+기말 성적 자동 합산 매칭
   const matchedSemesterMidFinalForModal = useMemo(() => {
@@ -817,6 +888,16 @@ export default function TeacherScoresPage() {
     if (Array.isArray(activeDetailExam.weak_units) && activeDetailExam.weak_units.length > 0) {
       lines.push(`\n[취약 단원 태그]`);
       lines.push(`• ${activeDetailExam.weak_units.join(', ')}`);
+    }
+
+    if (Array.isArray(activeDetailExam.wrong_items) && activeDetailExam.wrong_items.length > 0) {
+      lines.push(`\n[문항별 오답 상세 (${activeDetailExam.wrong_items.length}문항)]`);
+      activeDetailExam.wrong_items.forEach((w) => {
+        const cat = ERROR_REASON_CATEGORIES.find((c) => c.key === w.reason_key);
+        lines.push(
+          `• ${w.q_no}번 (-${w.lost_points}점 · ${w.unit_tag}${w.topic ? `/${w.topic}` : ''}${cat ? ` · ${cat.shortLabel || cat.label}` : ''})`
+        );
+      });
     }
 
     if (activeDetailExam.memo) {
@@ -1281,8 +1362,23 @@ export default function TeacherScoresPage() {
             </div>
           </div>
 
-          {/* 상단 모드 전환 탭 + 엑셀 백업 & 일괄 진급 */}
+          {/* 상단 모드 전환 탭 + 시험지 문항표 + 엑셀 백업 & 일괄 진급 */}
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingExamPaper(null);
+                setExamPaperModalMeta({
+                  school_name: profileSchoolName || '',
+                  grade_code: profileGradeCode || 'H1',
+                });
+                setShowExamPaperModal(true);
+              }}
+              className="text-xs font-extrabold px-3 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 transition whitespace-nowrap shadow-2xs cursor-pointer"
+              title="학교 시험지 사진/PDF를 올려 AI로 문항별 배점·단원·난이도를 자동 추출합니다"
+            >
+              ✨ 시험지 문항표 ({examPapers.length})
+            </button>
             <a
               href="/api/scores/export"
               download
@@ -2092,6 +2188,44 @@ export default function TeacherScoresPage() {
                             </div>
                           );
                         })()}
+
+                      {/* 2-3. 문항별 오답 상세 기록 */}
+                      {activeDetailExam &&
+                        Array.isArray(activeDetailExam.wrong_items) &&
+                        activeDetailExam.wrong_items.length > 0 && (
+                          <div className="bg-white rounded-2xl border border-slate-200/90 px-5 py-3.5 shadow-2xs space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-black text-slate-800">
+                                📝 문항별 오답 상세 ({activeDetailExam.wrong_items.length}문항)
+                              </span>
+                              <span className="text-[11px] font-bold text-rose-600 tabular-nums">
+                                총 감점 -
+                                {Number(
+                                  activeDetailExam.wrong_items
+                                    .reduce((acc, w) => acc + (Number(w.lost_points) || 0), 0)
+                                    .toFixed(1)
+                                )}
+                                점
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeDetailExam.wrong_items.map((w, idx) => {
+                                const cat = ERROR_REASON_CATEGORIES.find((c) => c.key === w.reason_key);
+                                return (
+                                  <span
+                                    key={`${w.q_no}-${idx}`}
+                                    className="text-[11px] font-bold px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 whitespace-nowrap"
+                                  >
+                                    <strong className="text-rose-600">{w.q_no}번</strong> (-{w.lost_points}점
+                                    {w.unit_tag ? ` · ${w.unit_tag}` : ''}
+                                    {w.topic ? `/${w.topic}` : ''}
+                                    {cat ? ` · ${cat.shortLabel || cat.label}` : ''})
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                       {/* 3. 시간순 성적 변화 추이 차트 (영어 뱃지 및 잠재점수 제거) */}
                       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">
@@ -3732,6 +3866,135 @@ export default function TeacherScoresPage() {
             탭 3: 학교별 내신 난이도 히스토리 DB
            ===================================================================== */}
         {mainTab === 'SCHOOL_STATS' && (
+          <div className="space-y-4">
+            {/* 📝 등록된 학교별 시험지 문항표 & 최다 오답 문항 TOP 5 */}
+            <div className="bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-6 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base sm:text-lg font-black text-slate-900">
+                    📝 등록된 학교별 시험지 문항표 & 최다 오답 문항 분석
+                  </h2>
+                  <p className="text-xs text-slate-500 font-semibold mt-0.5">
+                    시험지 사진/PDF를 AI로 등록해 두면 같은 학교 학생들의 오답이 자동 집계되어 최다 오답 문항 TOP 5를 확인할 수 있습니다.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingExamPaper(null);
+                    setExamPaperModalMeta({});
+                    setShowExamPaperModal(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition cursor-pointer whitespace-nowrap"
+                >
+                  ✨ 새 시험지 문항표 등록 (AI)
+                </button>
+              </div>
+
+              {examPapers.length === 0 ? (
+                <div className="py-8 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-xs font-bold text-slate-400">
+                  아직 등록된 학교 시험지 문항표가 없습니다. 위 버튼으로 시험지 사진이나 PDF를 올려보세요!
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                  {examPapers.map((paper) => {
+                    const linkedScores = scores.filter(
+                      (sc) =>
+                        sc.exam_paper_id === paper.id ||
+                        (sc.school_name === paper.school_name &&
+                          Number(sc.exam_year) === Number(paper.exam_year) &&
+                          sc.grade_code === paper.grade_code &&
+                          sc.exam_period === paper.exam_period &&
+                          Array.isArray(sc.wrong_items) &&
+                          sc.wrong_items.length > 0)
+                    );
+                    const missCountMap = {};
+                    linkedScores.forEach((sc) => {
+                      (sc.wrong_items || []).forEach((w) => {
+                        const key = String(w.q_no);
+                        if (!missCountMap[key]) {
+                          missCountMap[key] = {
+                            q_no: key,
+                            points: w.points,
+                            unit_tag: w.unit_tag,
+                            topic: w.topic,
+                            count: 0,
+                          };
+                        }
+                        missCountMap[key].count++;
+                      });
+                    });
+                    const topMissed = Object.values(missCountMap)
+                      .sort((a, b) => b.count - a.count)
+                      .slice(0, 5);
+
+                    return (
+                      <div
+                        key={paper.id}
+                        className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-black text-slate-900">
+                              🏫 {paper.school_name} · {paper.exam_year} {paper.grade_code} ({paper.subject})
+                            </div>
+                            <div className="text-[11px] font-bold text-slate-500 mt-0.5">
+                              총 {paper.questions?.length || 0}문항 · 합계 {paper.total_points}점 · 문항 오답 체크 응시생 {linkedScores.length}명
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingExamPaper(paper);
+                                setShowExamPaperModal(true);
+                              }}
+                              className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-pointer whitespace-nowrap"
+                            >
+                              수정
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteExamPaper(paper)}
+                              className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 cursor-pointer whitespace-nowrap"
+                            >
+                              삭제
+                            </button>
+                          </div>
+                        </div>
+
+                        {topMissed.length > 0 ? (
+                          <div className="bg-white rounded-xl border border-slate-200/80 p-3 space-y-1.5">
+                            <div className="text-[11px] font-black text-rose-700">
+                              🔥 학원 최다 오답 문항 TOP {topMissed.length}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {topMissed.map((m) => (
+                                <span
+                                  key={m.q_no}
+                                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap"
+                                >
+                                  {m.q_no}번 ({m.points}점{m.unit_tag ? `·${m.unit_tag}` : ''}) —{' '}
+                                  <strong>
+                                    {m.count}/{linkedScores.length}명 오답 (
+                                    {Math.round((m.count / linkedScores.length) * 100)}%)
+                                  </strong>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-[11px] font-semibold text-slate-400 bg-white rounded-xl border border-slate-200/60 px-3 py-2">
+                            학생 성적 입력 시 이 시험지의 오답 문항을 체크하면 최다 오답 문항이 자동 집계됩니다.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
           <div className="bg-white rounded-3xl border border-slate-200/90 p-4 sm:p-6 shadow-xs space-y-4">
             <div>
               <h2 className="text-lg font-black text-slate-900">
@@ -3807,6 +4070,7 @@ export default function TeacherScoresPage() {
               </div>
             )}
           </div>
+          </div>
         )}
       </main>
 
@@ -3817,6 +4081,21 @@ export default function TeacherScoresPage() {
         students={students}
         onSuccess={() => {
           fetchScoreData(false);
+        }}
+      />
+
+      {/* 📝 모달: 학교별 시험지(문항표) AI 등록/수정 */}
+      <ExamPaperModal
+        isOpen={showExamPaperModal}
+        onClose={() => setShowExamPaperModal(false)}
+        initialMeta={examPaperModalMeta}
+        editingPaper={editingExamPaper}
+        existingPapers={examPapers}
+        onSaved={(savedPaper, allPapers) => {
+          if (Array.isArray(allPapers)) setExamPapers(allPapers);
+          if (savedPaper?.id && showScoreModal) {
+            setExamForm((prev) => ({ ...prev, exam_paper_id: savedPaper.id }));
+          }
         }}
       />
 
@@ -4035,6 +4314,39 @@ export default function TeacherScoresPage() {
 
               {/* 2. 점수 · 석차 · 자동 등급 · 표준편차 */}
               <div className="space-y-3">
+                {examForm.exam_category === 'INTERNAL' && (
+                  <ExamWrongItemPicker
+                    examPaper={matchedExamPaperForModal}
+                    wrongItems={examForm.wrong_items || []}
+                    onChangeWrongItems={(nextWrongItems, autoStats) => {
+                      setExamForm((prev) => ({
+                        ...prev,
+                        exam_paper_id: matchedExamPaperForModal?.id || prev.exam_paper_id,
+                        wrong_items: nextWrongItems,
+                        ...(autoStats
+                          ? {
+                              raw_score: autoStats.raw_score,
+                              objective_score: autoStats.objective_score,
+                              essay_score: autoStats.essay_score,
+                              error_breakdown: autoStats.error_breakdown,
+                              weak_units: autoStats.weak_units,
+                            }
+                          : {}),
+                      }));
+                    }}
+                    onOpenPaperModal={() => {
+                      setEditingExamPaper(matchedExamPaperForModal || null);
+                      setExamPaperModalMeta({
+                        school_name: profileSchoolName || '',
+                        exam_year: examForm.exam_year,
+                        grade_code: examForm.grade_code,
+                        exam_period: examForm.exam_period,
+                        subject: examForm.subject,
+                      });
+                      setShowExamPaperModal(true);
+                    }}
+                  />
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-black text-slate-900">
                     성적 지표 입력

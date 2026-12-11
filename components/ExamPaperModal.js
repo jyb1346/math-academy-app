@@ -34,6 +34,7 @@ export default function ExamPaperModal({
   // AI 분석 상태
   const [aiFiles, setAiFiles] = useState([]);
   const [parsingAi, setParsingAi] = useState(false);
+  const [aiElapsedSec, setAiElapsedSec] = useState(0);
   const [aiNotes, setAiNotes] = useState('');
 
   // 배점 한 줄 빠른 생성 상태
@@ -148,13 +149,19 @@ export default function ExamPaperModal({
       img.src = url;
     });
 
-  // ✨ AI 시험지 사진/PDF 자동 분석
+  // ✨ AI 시험지 사진/PDF 자동 분석 (백그라운드 비동기 폴링으로 타임아웃 원천 차단)
   const handleParseWithAI = async () => {
     if (!aiFiles || aiFiles.length === 0) {
       return alert('먼저 시험지 사진(JPG/PNG) 또는 PDF 파일을 선택해 주세요.');
     }
     setParsingAi(true);
+    setAiElapsedSec(0);
     setAiNotes('');
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      setAiElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+
     try {
       const processedFiles = await Promise.all(aiFiles.map((f) => compressImageFile(f)));
       const totalBytes = processedFiles.reduce((acc, f) => acc + (f?.size || 0), 0);
@@ -183,26 +190,54 @@ export default function ExamPaperModal({
         if (res.status === 413) {
           throw new Error('파일 용량이 너무 큽니다. 사진 장수를 줄이거나 해상도를 낮춰 다시 시도해 주세요.');
         }
-        if (res.status === 504 || res.status === 502 || res.status === 500) {
-          throw new Error('AI 분석 시간이 초과되었거나 서버가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요.');
-        }
         throw new Error(`서버 응답 오류 (HTTP ${res.status})`);
       }
-      if (!res.ok) throw new Error(data?.error || 'AI 분석 실패');
+      if (!res.ok) throw new Error(data?.error || 'AI 분석 시작 실패');
 
-      if (!Array.isArray(data.questions) || data.questions.length === 0) {
+      let finalData = data;
+
+      // 백그라운드 실행 중이면 3초마다 상태 폴링 (최대 3분 대기)
+      if (data.status !== 'completed' && data.interactionId) {
+        for (let attempt = 0; attempt < 60; attempt++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const pollRes = await fetch(
+            `/api/scores/parse-exam?interactionId=${encodeURIComponent(data.interactionId)}`,
+            { cache: 'no-store' }
+          );
+          const pollText = await pollRes.text();
+          let pollData = null;
+          try {
+            pollData = JSON.parse(pollText);
+          } catch {
+            continue;
+          }
+          if (!pollRes.ok || pollData?.status === 'failed') {
+            throw new Error(pollData?.error || 'AI 분석 중 오류가 발생했습니다.');
+          }
+          if (pollData?.status === 'completed') {
+            finalData = pollData;
+            break;
+          }
+        }
+        if (finalData.status !== 'completed') {
+          throw new Error('AI 분석 시간이 3분을 초과했습니다. 잠시 후 다시 시도해 주세요.');
+        }
+      }
+
+      if (!Array.isArray(finalData.questions) || finalData.questions.length === 0) {
         alert('문항을 찾지 못했습니다. 사진이 선명한지 확인 후 다시 시도해 주세요.');
         return;
       }
 
-      setQuestions(data.questions);
+      setQuestions(finalData.questions);
       setAiNotes(
-        data.notes ||
-          `총 ${data.questions.length}문항 (합계 ${data.totalPoints}점)을 자동 추출했습니다. 배점과 단원을 확인 후 저장해 주세요.`
+        finalData.notes ||
+          `총 ${finalData.questions.length}문항 (합계 ${finalData.totalPoints}점)을 자동 추출했습니다. 배점과 단원을 확인 후 저장해 주세요.`
       );
     } catch (err) {
       alert(`AI 시험지 분석 실패: ${err.message}`);
     } finally {
+      clearInterval(timer);
       setParsingAi(false);
     }
   };
@@ -482,7 +517,9 @@ export default function ExamPaperModal({
                 onClick={handleParseWithAI}
                 className="px-4 py-2.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white shadow-sm transition cursor-pointer whitespace-nowrap"
               >
-                {parsingAi ? '⏳ AI 시험지 분석 중 (5~15초)...' : `✨ AI 자동 추출 (${aiFiles.length}개 파일)`}
+                {parsingAi
+                  ? `⏳ AI 시험지 분석 중... (${aiElapsedSec}초 경과)`
+                  : `✨ AI 자동 추출 (${aiFiles.length}개 파일)`}
               </button>
             </div>
 

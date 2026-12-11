@@ -68,7 +68,96 @@ function extractOutputText(interaction) {
   return '';
 }
 
-// POST /api/scores/parse-exam — 시험지 이미지/PDF 업로드 -> Gemini AI로 문항·배점·단원·난이도 자동 추출
+function parseAndNormalizeResult(interaction) {
+  const rawText = extractOutputText(interaction);
+  if (!rawText) {
+    throw new Error('AI 응답이 비어 있습니다. 시험지 파일이 선명한지 확인 후 다시 시도해 주세요.');
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    parsed = JSON.parse(cleaned);
+  }
+
+  const validTags = new Set(WEAK_UNIT_TAGS);
+  const questions = (Array.isArray(parsed?.questions) ? parsed.questions : [])
+    .map((q, idx) => ({
+      q_no: String(q?.q_no || idx + 1).trim(),
+      q_type: q?.q_type === 'ESSAY' ? 'ESSAY' : 'OBJECTIVE',
+      points: Number((Number(q?.points) || 0).toFixed(2)),
+      unit_tag: validTags.has(q?.unit_tag) ? q.unit_tag : WEAK_UNIT_TAGS[0],
+      topic: String(q?.topic || '').trim().slice(0, 30),
+      difficulty: ['LOW', 'MEDIUM', 'HIGH', 'KILLER'].includes(q?.difficulty)
+        ? q.difficulty
+        : 'MEDIUM',
+    }))
+    .filter((q) => q.q_no && q.points > 0);
+
+  const totalPoints = Number(
+    questions.reduce((acc, q) => acc + q.points, 0).toFixed(2)
+  );
+
+  return {
+    questions,
+    totalPoints,
+    notes: String(parsed?.notes || '').trim(),
+  };
+}
+
+// GET /api/scores/parse-exam?interactionId=... — 백그라운드 AI 시험지 분석 진행 상태/결과 폴링
+export async function GET(req) {
+  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  if (error) return error;
+  if (!canAccessScoresFeature(user)) {
+    return NextResponse.json({ error: '현재 비공개 준비 중인 기능입니다.' }, { status: 403 });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) {
+    return NextResponse.json({ error: 'GEMINI_API_KEY가 설정되지 않았습니다.' }, { status: 500 });
+  }
+
+  const interactionId = req.nextUrl?.searchParams?.get('interactionId');
+  if (!interactionId) {
+    return NextResponse.json({ error: 'interactionId가 필요합니다.' }, { status: 400 });
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const interaction = await ai.interactions.get(interactionId);
+    const status = interaction?.status || 'in_progress';
+
+    if (status === 'completed') {
+      const result = parseAndNormalizeResult(interaction);
+      return NextResponse.json({
+        ok: true,
+        status: 'completed',
+        ...result,
+      });
+    }
+
+    if (status === 'failed' || status === 'cancelled') {
+      const errMsg =
+        interaction?.error?.message ||
+        (typeof interaction?.error === 'string' ? interaction.error : '') ||
+        'AI 시험지 분석에 실패했습니다. 다시 시도해 주세요.';
+      return NextResponse.json({ ok: false, status: 'failed', error: errMsg }, { status: 502 });
+    }
+
+    return NextResponse.json({ ok: true, status });
+  } catch (err) {
+    console.error('GET /api/scores/parse-exam poll error:', err);
+    return NextResponse.json(
+      { error: `분석 상태 조회 오류: ${err.message}` },
+      { status: 500 }
+    );
+  }
+}
+
+// POST /api/scores/parse-exam — 시험지 이미지/PDF 업로드 -> Gemini 백그라운드 작업 시작 (타임아웃 방지)
 export async function POST(req) {
   const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
@@ -173,7 +262,7 @@ export async function POST(req) {
       .join('\n');
 
     const ai = new GoogleGenAI({ apiKey });
-    // 빠른 응답(3~8초)과 안정성을 위해 gemini-3.5-flash-lite 우선 사용, 실패 시 gemini-4-hydrogen 자동 전환
+    // 백그라운드 비동기 실행(background: true)으로 Vercel 504 타임아웃을 원천 차단 (약 2~3초 내 즉시 응답)
     const candidateModels = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
     let interaction = null;
     let usedModel = candidateModels[0];
@@ -182,9 +271,11 @@ export async function POST(req) {
     for (const modelName of candidateModels) {
       try {
         usedModel = modelName;
-        const callPromise = ai.interactions.create({
+        interaction = await ai.interactions.create({
           model: modelName,
-          store: false,
+          background: true,
+          store: true,
+          generation_config: { thinking_level: 'minimal' },
           input: [{ type: 'text', text: prompt }, ...mediaParts],
           response_format: {
             type: 'text',
@@ -192,10 +283,6 @@ export async function POST(req) {
             schema: EXAM_PAPER_JSON_SCHEMA,
           },
         });
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('504 TIMEOUT')), 25000)
-        );
-        interaction = await Promise.race([callPromise, timeoutPromise]);
         break;
       } catch (callErr) {
         lastErr = callErr;
@@ -203,13 +290,12 @@ export async function POST(req) {
         const isTransient =
           msg.includes('503') ||
           msg.includes('504') ||
-          msg.includes('TIMEOUT') ||
           msg.includes('429') ||
           msg.includes('high demand') ||
           msg.includes('UNAVAILABLE') ||
           msg.includes('RESOURCE_EXHAUSTED');
         if (!isTransient) throw callErr;
-        console.warn(`Gemini model ${modelName} busy/slow, falling back...`, msg);
+        console.warn(`Gemini model ${modelName} busy, falling back...`, msg);
       }
     }
 
@@ -217,46 +303,22 @@ export async function POST(req) {
       throw lastErr || new Error('AI 서버가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요.');
     }
 
-    const rawText = extractOutputText(interaction);
-    if (!rawText) {
-      return NextResponse.json(
-        { error: 'AI 응답이 비어 있습니다. 사진이 선명한지 확인 후 다시 시도해 주세요.' },
-        { status: 502 }
-      );
+    // 즉시 완료된 경우 바로 결과 반환, 진행 중이면 interactionId 반환 (프론트에서 폴링)
+    if (interaction.status === 'completed') {
+      const result = parseAndNormalizeResult(interaction);
+      return NextResponse.json({
+        ok: true,
+        status: 'completed',
+        model: usedModel,
+        ...result,
+      });
     }
-
-    let parsed;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-      parsed = JSON.parse(cleaned);
-    }
-
-    const validTags = new Set(WEAK_UNIT_TAGS);
-    const questions = (Array.isArray(parsed?.questions) ? parsed.questions : [])
-      .map((q, idx) => ({
-        q_no: String(q?.q_no || idx + 1).trim(),
-        q_type: q?.q_type === 'ESSAY' ? 'ESSAY' : 'OBJECTIVE',
-        points: Number((Number(q?.points) || 0).toFixed(2)),
-        unit_tag: validTags.has(q?.unit_tag) ? q.unit_tag : WEAK_UNIT_TAGS[0],
-        topic: String(q?.topic || '').trim().slice(0, 30),
-        difficulty: ['LOW', 'MEDIUM', 'HIGH', 'KILLER'].includes(q?.difficulty)
-          ? q.difficulty
-          : 'MEDIUM',
-      }))
-      .filter((q) => q.q_no && q.points > 0);
-
-    const totalPoints = Number(
-      questions.reduce((acc, q) => acc + q.points, 0).toFixed(2)
-    );
 
     return NextResponse.json({
       ok: true,
+      status: interaction.status || 'in_progress',
+      interactionId: interaction.id,
       model: usedModel,
-      questions,
-      totalPoints,
-      notes: String(parsed?.notes || '').trim(),
     });
   } catch (err) {
     console.error('POST /api/scores/parse-exam error:', err);

@@ -39,13 +39,8 @@ const EXAM_PAPER_JSON_SCHEMA = {
             type: 'string',
             description: '문항의 핵심 수학 유형을 한국어 10자 내외로 간결 요약 (예: "이차함수 최대최소", "원의 접선")',
           },
-          difficulty: {
-            type: 'string',
-            enum: ['LOW', 'MEDIUM', 'HIGH', 'KILLER'],
-            description: '체감 난이도: 기본(LOW), 표준유형(MEDIUM), 준킬러/심화(HIGH), 최고난도 킬러(KILLER)',
-          },
         },
-        required: ['q_no', 'q_type', 'points', 'unit_tag', 'topic', 'difficulty'],
+        required: ['q_no', 'q_type', 'points', 'unit_tag', 'topic'],
       },
     },
     notes: {
@@ -90,9 +85,6 @@ function parseAndNormalizeResult(interaction) {
       points: Number((Number(q?.points) || 0).toFixed(2)),
       unit_tag: validTags.has(q?.unit_tag) ? q.unit_tag : WEAK_UNIT_TAGS[0],
       topic: String(q?.topic || '').trim().slice(0, 30),
-      difficulty: ['LOW', 'MEDIUM', 'HIGH', 'KILLER'].includes(q?.difficulty)
-        ? q.difficulty
-        : 'MEDIUM',
     }))
     .filter((q) => q.q_no && q.points > 0);
 
@@ -246,7 +238,7 @@ export async function POST(req) {
 
     const prompt = [
       '당신은 한국 중·고등학교 수학 내신 시험지 전문 분석가입니다.',
-      '첨부된 수학 시험지(사진 또는 PDF)의 모든 페이지를 꼼꼼히 읽고, 출제된 모든 문항의 번호, 유형(객관식/서술형), 배점, 단원 태그, 핵심 세부 유형, 난이도를 JSON으로 추출하세요.',
+      '첨부된 수학 시험지(사진 또는 PDF)의 모든 페이지를 꼼꼼히 읽고, 출제된 모든 문항의 번호, 유형(객관식/서술형), 배점, 단원 태그, 핵심 세부 유형을 JSON으로 추출하세요.',
       contextHint ? `시험 정보 참고: ${contextHint}` : '',
       '',
       '엄격한 규칙:',
@@ -255,8 +247,7 @@ export async function POST(req) {
       '3. 서술형·논술형·단답형(주관식)은 q_type="ESSAY"로 하고, 시험지에 "서술형 1"처럼 별도 번호면 "서1", "서2", 이어지는 번호(예: 19번)면 "서19"처럼 구분되게 적으세요.',
       `4. unit_tag는 반드시 다음 8개 중 가장 적합한 1개만 선택하세요: ${WEAK_UNIT_TAGS.join(', ')}`,
       '5. topic은 해당 문제가 묻는 핵심 수학 개념/유형을 10자 내외 한국어로 간결히 적으세요 (예: "이차부등식 해조건", "원의 접선 방정식").',
-      '6. difficulty는 문항 배점과 풀이 복잡도를 보고 LOW(기본), MEDIUM(표준유형), HIGH(준킬러/심화), KILLER(최고난도) 중 선택하세요.',
-      '7. 중복 문항 없이 시험지 순서대로 정렬해서 반환하세요.',
+      '6. 중복 문항 없이 시험지 순서대로 정렬해서 반환하세요.',
     ]
       .filter((line) => line !== null)
       .join('\n');

@@ -35,6 +35,7 @@ import { getClientCache, setClientCache } from '@/lib/clientCache';
 import PromoteGradesModal from '@/components/PromoteGradesModal';
 import ExamPaperModal from '@/components/ExamPaperModal';
 import ExamWrongItemPicker from '@/components/ExamWrongItemPicker';
+import StudentAiInsightPanel from '@/components/StudentAiInsightPanel';
 import { canAccessScoresFeature } from '@/lib/scoresAccess';
 
 function getDefaultSubjectByGradeCode(gradeCode, examCategory = 'INTERNAL') {
@@ -600,6 +601,34 @@ export default function TeacherScoresPage() {
       setExamPapers(data.examPapers || []);
     } catch (err) {
       alert(`삭제 실패: ${err.message}`);
+    }
+  };
+
+  // AI 클리닉 보완 처방 요약을 현재 선택된 시험 메모에 바로 저장
+  const handleApplyAiClinicMemo = async (memoText) => {
+    if (!activeDetailExam || !memoText) return;
+    try {
+      const mergedMemo = activeDetailExam.memo
+        ? `${activeDetailExam.memo}\n\n[AI 클리닉 처방]\n${memoText}`
+        : `[AI 클리닉 처방]\n${memoText}`;
+      const res = await fetch('/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SAVE_SCORE',
+          syncSchoolStats: false,
+          score: {
+            ...activeDetailExam,
+            memo: mergedMemo,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '메모 저장 실패');
+      setScores(data.scores || []);
+      alert('✅ AI 클리닉 처방이 이 시험의 총평 메모에 저장되었습니다.');
+    } catch (err) {
+      alert(`메모 저장 실패: ${err.message}`);
     }
   };
 
@@ -2226,6 +2255,16 @@ export default function TeacherScoresPage() {
                             </div>
                           </div>
                         )}
+
+                      {/* 2-4. ✨ 원장님 전용 AI 클리닉 체크리스트(4번) & 월말 종합 브리핑(5번) */}
+                      {currentStudent && (
+                        <StudentAiInsightPanel
+                          studentId={currentStudent.id}
+                          studentName={currentStudent.name}
+                          activeExam={activeDetailExam}
+                          onApplyClinicMemo={activeDetailExam ? handleApplyAiClinicMemo : null}
+                        />
+                      )}
 
                       {/* 3. 시간순 성적 변화 추이 차트 (영어 뱃지 및 잠재점수 제거) */}
                       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">

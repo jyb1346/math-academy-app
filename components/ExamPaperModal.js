@@ -702,7 +702,7 @@ export default function ExamPaperModal({
                       <td className="py-1.5 px-2 text-right">
                         <input
                           type="number"
-                          step="0.1"
+                          step="any"
                           min="0"
                           value={q.points}
                           onChange={(e) =>

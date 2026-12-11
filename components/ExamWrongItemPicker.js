@@ -246,7 +246,7 @@ export default function ExamWrongItemPicker({
                     <span className="text-[11px] font-bold text-rose-500">-</span>
                     <input
                       type="number"
-                      step="0.1"
+                      step="any"
                       min="0"
                       max={w.points || 100}
                       value={w.lost_points}

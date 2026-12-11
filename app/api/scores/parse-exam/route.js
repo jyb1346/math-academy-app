@@ -173,16 +173,42 @@ export async function POST(req) {
       .join('\n');
 
     const ai = new GoogleGenAI({ apiKey });
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      store: false,
-      input: [{ type: 'text', text: prompt }, ...mediaParts],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: EXAM_PAPER_JSON_SCHEMA,
-      },
-    });
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-4-neon'];
+    let interaction = null;
+    let usedModel = candidateModels[0];
+    let lastErr = null;
+
+    for (const modelName of candidateModels) {
+      try {
+        usedModel = modelName;
+        interaction = await ai.interactions.create({
+          model: modelName,
+          store: false,
+          input: [{ type: 'text', text: prompt }, ...mediaParts],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: EXAM_PAPER_JSON_SCHEMA,
+          },
+        });
+        break;
+      } catch (callErr) {
+        lastErr = callErr;
+        const msg = String(callErr?.message || '');
+        const isTransient =
+          msg.includes('503') ||
+          msg.includes('429') ||
+          msg.includes('high demand') ||
+          msg.includes('UNAVAILABLE') ||
+          msg.includes('RESOURCE_EXHAUSTED');
+        if (!isTransient) throw callErr;
+        console.warn(`Gemini model ${modelName} busy, falling back...`, msg);
+      }
+    }
+
+    if (!interaction) {
+      throw lastErr || new Error('AI 서버가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요.');
+    }
 
     const rawText = extractOutputText(interaction);
     if (!rawText) {
@@ -220,6 +246,7 @@ export async function POST(req) {
 
     return NextResponse.json({
       ok: true,
+      model: usedModel,
       questions,
       totalPoints,
       notes: String(parsed?.notes || '').trim(),

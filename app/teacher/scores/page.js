@@ -3338,7 +3338,7 @@ export default function TeacherScoresPage() {
                         <td className="py-1.5 px-1.5 bg-indigo-50/20">
                           <input
                             type="number"
-                            step="0.1"
+                            step="any"
                             placeholder="점수"
                             value={row.raw_score ?? ''}
                             onChange={(e) =>
@@ -3353,7 +3353,7 @@ export default function TeacherScoresPage() {
                             <td className="py-1.5 px-1.5">
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="객관식"
                                 value={row.objective_score ?? ''}
                                 onChange={(e) =>
@@ -3365,7 +3365,7 @@ export default function TeacherScoresPage() {
                             <td className="py-1.5 px-1.5">
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="서술형"
                                 value={row.essay_score ?? ''}
                                 onChange={(e) =>
@@ -3449,7 +3449,7 @@ export default function TeacherScoresPage() {
                             <td className="py-1.5 px-1.5">
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="평균"
                                 value={row.school_mean ?? ''}
                                 onChange={(e) =>
@@ -3461,7 +3461,7 @@ export default function TeacherScoresPage() {
                             <td className="py-1.5 px-1.5">
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="편차"
                                 value={row.school_std_dev ?? ''}
                                 onChange={(e) =>
@@ -3476,7 +3476,7 @@ export default function TeacherScoresPage() {
                             <td className="py-1.5 px-1.5 bg-indigo-50/20">
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="백분위"
                                 value={row.percentile ?? ''}
                                 onChange={(e) =>
@@ -3538,7 +3538,7 @@ export default function TeacherScoresPage() {
                           <td key={cat.key} className="py-1.5 px-1.5">
                             <input
                               type="number"
-                              step="0.5"
+                              step="any"
                               placeholder="0"
                               value={row.error_breakdown?.[cat.key] ?? ''}
                               onChange={(e) =>
@@ -4376,7 +4376,7 @@ export default function TeacherScoresPage() {
                               </label>
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="예: 86.5"
                                 value={examForm.raw_score}
                                 onChange={(e) =>
@@ -4431,7 +4431,7 @@ export default function TeacherScoresPage() {
                               </label>
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="예: 70"
                                 value={examForm.objective_score ?? ''}
                                 onChange={(e) => {
@@ -4459,7 +4459,7 @@ export default function TeacherScoresPage() {
                               </label>
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="예: 16.5"
                                 value={examForm.essay_score ?? ''}
                                 onChange={(e) => {
@@ -4487,7 +4487,7 @@ export default function TeacherScoresPage() {
                               </label>
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="예: 54.2"
                                 value={examForm.school_mean}
                                 onChange={(e) =>
@@ -4503,7 +4503,7 @@ export default function TeacherScoresPage() {
                               </label>
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="예: 18.5"
                                 value={examForm.school_std_dev}
                                 onChange={(e) =>
@@ -4609,7 +4609,7 @@ export default function TeacherScoresPage() {
                               </label>
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="예: 88"
                                 value={examForm.raw_score}
                                 onChange={(e) =>
@@ -4628,7 +4628,7 @@ export default function TeacherScoresPage() {
                               </label>
                               <input
                                 type="number"
-                                step="0.1"
+                                step="any"
                                 placeholder="예: 94"
                                 value={examForm.percentile}
                                 onChange={(e) =>
@@ -4871,7 +4871,7 @@ export default function TeacherScoresPage() {
                         <span className="text-xs font-bold text-slate-400">-</span>
                         <input
                           type="number"
-                          step="0.5"
+                          step="any"
                           min="0"
                           placeholder="0"
                           value={examForm.error_breakdown?.[cat.key] ?? ''}

@@ -4,7 +4,7 @@ import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { canAccessScoresFeature } from '@/lib/scoresAccess';
 import { loadScoreStore } from '@/lib/scoreStore';
-import { analyzeStudentLearningState } from '@/lib/evalUtils';
+import { analyzeStudentLearningState, parseEvaluationRecord } from '@/lib/evalUtils';
 import {
   ERROR_REASON_CATEGORIES,
   formatExamFullLabel,
@@ -218,7 +218,7 @@ export async function POST(req) {
 
       schema = CLINIC_CHECKLIST_SCHEMA;
     } else {
-      // MONTHLY_BRIEFING: 일일 평가(출결·숙제·6대역량·테스트) + 내신 성적 통합
+      // MONTHLY_BRIEFING: 최근 한 달 일일 평가(출결·숙제·진도·교재·단원테스트·6대역량·코멘트) 전용 — 내신 점수 제외
       const { data: evalRows, error: evalErr } = await db
         .from('daily_evaluations')
         .select('*')
@@ -230,54 +230,63 @@ export async function POST(req) {
         return NextResponse.json({ error: evalErr.message }, { status: 500 });
       }
 
-      const diagRecent = analyzeStudentLearningState(evalRows || [], {
+      if (!evalRows || evalRows.length === 0) {
+        return NextResponse.json(
+          { error: '최근 일일 학습 평가 기록이 없어 월말 브리핑을 생성할 수 없습니다.' },
+          { status: 400 }
+        );
+      }
+
+      const diagRecent = analyzeStudentLearningState(evalRows, {
         periodScope: 'RECENT_4W',
-        studentScores,
         studentProfile,
       });
-      const diagAll = analyzeStudentLearningState(evalRows || [], {
+      const diagAll = analyzeStudentLearningState(evalRows, {
         periodScope: 'ALL',
-        studentScores,
         studentProfile,
       });
 
-      const recentExamSummaries = studentScores.slice(-3).map((ex) => {
-        const wrongs = (ex.wrong_items || [])
-          .slice(0, 5)
-          .map((w) => `${w.q_no}번(${w.topic || w.unit_tag})`)
+      // 최근 8회 수업의 진도·교재·선생님 코멘트 추출
+      const recentLessonLogs = evalRows.slice(0, 8).map((ev) => {
+        const parsed = parseEvaluationRecord(ev);
+        const books = (parsed.homeworkBooks || [])
+          .filter((b) => b?.name)
+          .map((b) => `${b.name}(${b.status || '미체크'})`)
           .join(', ');
-        return `- ${formatExamFullLabel(ex)}: ${ex.raw_score ?? '-'}점${ex.grade ? ` (${ex.grade}등급)` : ''}${ex.school_mean !== null ? `, 학교평균 ${ex.school_mean}` : ''}${ex.weak_units?.length ? `, 취약단원: ${ex.weak_units.join('/')}` : ''}${wrongs ? `, 주요오답: ${wrongs}` : ''}`;
+        const cleanMemo = (parsed.cleanComment || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        return `- ${ev.eval_date} [${ev.attendance_status || 'ATTEND'}]${parsed.lessonProgress ? ` 진도:${parsed.lessonProgress}` : ''}${parsed.testScore ? ` 테스트:${parsed.testScore}점` : ''}${books ? ` 과제:${books}` : ''}${cleanMemo ? ` 메모:"${cleanMemo}"` : ''}`;
       });
 
       const evalSummaryBlock = diagRecent?.hasData
         ? [
-            `[최근 4주 수업·과제 데이터]`,
+            `[최근 4주 학원 수업·과제 데이터]`,
             `- 진단 요약: ${diagRecent.grade?.badgeText} / ${diagRecent.headline}`,
             `- 출결: 총 ${diagRecent.attendance?.totalClasses}회 중 출석 ${diagRecent.attendance?.attendCount}회, 지각 ${diagRecent.attendance?.lateCount}회, 결석 ${diagRecent.attendance?.absentCount}회 (출석률 ${diagRecent.attendance?.attendanceRate}%)`,
             `- 숙제: 정시 완료율 ${diagRecent.homework?.onTimeRate}%, 최종 완료율 ${diagRecent.homework?.finalCompletionRate}%, 학습 시도율 ${diagRecent.homework?.attemptRate ?? diagRecent.homework?.finalCompletionRate}%, 지연 완료 평균 +${diagRecent.homework?.avgDelayDays}일`,
             `- 미완료 원인: ${diagRecent.causes?.dominantCauseLabel} (미완료 ${diagRecent.causes?.notStartedCount} / 일부 ${diagRecent.causes?.partialCount} / 질문남음 ${diagRecent.causes?.questionCount} / 결석공백 ${diagRecent.causes?.absenceAffectedCount || 0})`,
             `- 추세: 과거 정시율 ${diagRecent.trend?.pastOnTimeRate}% → 최근 ${diagRecent.trend?.recentOnTimeRate}%`,
-            `- 단원테스트 평균: ${diagRecent.achievement?.avgTestScore ?? '기록 없음'}, 6대 역량 평균: ${diagRecent.achievement?.avgCompetencyScore ?? '기록 없음'}/10`,
+            `- 학원 단원/주간 테스트 평균: ${diagRecent.achievement?.avgTestScore ?? '기록 없음'}, 6대 역량 평균: ${diagRecent.achievement?.avgCompetencyScore ?? '기록 없음'}/10`,
             diagAll?.hasData ? `- 전체 누적 수업: ${diagAll.attendance?.totalClasses}회 (누적 정시율 ${diagAll.homework?.onTimeRate}%)` : '',
           ]
             .filter(Boolean)
             .join('\n')
-        : '[최근 4주 일일 평가 데이터 없음 — 성적 기록 위주로 작성]';
+        : `[누적 수업 기록 ${evalRows.length}회]`;
 
       prompt = [
-        '당신은 품수학 학원 원장님을 대신해 학부모님께 보낼 [월말/학기말 종합 학습 브리핑]을 작성하는 전문 수학 교육 컨설턴트입니다.',
-        '아래 학생의 실제 출결·숙제·테스트·내신 성적 데이터를 종합하여 3단락 분석(성장한 점 / 보완할 습관 / 다음 달 지도 계획)과 학부모 카카오톡 전송용 브리핑 문구를 작성하세요.',
+        '당신은 품수학 학원 원장님을 대신해 학부모님께 보낼 [월말 종합 학습 브리핑]을 작성하는 전문 수학 교육 컨설턴트입니다.',
+        '아래 학생의 최근 한 달간 학원 수업 데이터(출결·숙제·진도·단원테스트·6대 역량·선생님 코멘트)만을 바탕으로 3단락 분석(성장한 점 / 보완할 습관 / 다음 달 지도 계획)과 학부모 카카오톡 전송용 브리핑 문구를 작성하세요.',
         '',
         `학생명: ${studentName} (${studentProfile.school_name || '학교 미지정'} ${studentProfile.grade_code || ''})`,
         evalSummaryBlock,
         '',
-        `[최근 내신·모의고사 성적 (최대 3회)]`,
-        recentExamSummaries.length > 0 ? recentExamSummaries.join('\n') : '- 등록된 시험 성적 없음',
+        `[최근 수업 진도·과제·코멘트 로그 (최신순)]`,
+        recentLessonLogs.join('\n'),
         '',
         '작성 원칙:',
-        '1. 반드시 제공된 실제 수치만 언급하고, 없는 수치를 지어내지 마세요.',
-        '2. 샌드위치 화법: ① 강점·성장을 먼저 진심으로 칭찬 → ② 보완할 습관·단원을 부드럽고 명확하게 안내 → ③ 학원에서의 다음 달 구체적 지도 계획으로 마무리하세요.',
-        '3. kakaoScript는 "안녕하세요, 품수학 학원입니다."로 시작해 학부모님이 휴대폰으로 읽기 편한 6~9줄 분량으로 작성하세요.',
+        '1. 학교 내신 시험 점수는 절대 언급하지 마세요. 오직 최근 한 달간 학원에서의 출결·숙제·수업 진도·단원테스트·학습 태도에만 집중하세요.',
+        '2. 반드시 제공된 실제 수치와 진도·코멘트 내용만 근거로 쓰고, 없는 내용을 지어내지 마세요.',
+        '3. 샌드위치 화법: ① 강점·성장을 먼저 진심으로 칭찬 → ② 보완할 학습 습관을 부드럽고 명확하게 안내 → ③ 학원에서의 다음 달 구체적 지도 계획으로 마무리하세요.',
+        '4. kakaoScript는 "안녕하세요, 품수학 학원입니다."로 시작해 학부모님이 휴대폰으로 읽기 편한 6~9줄 분량으로 작성하세요.',
       ].join('\n');
 
       schema = MONTHLY_BRIEFING_SCHEMA;

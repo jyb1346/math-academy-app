@@ -127,7 +127,7 @@ export default function StudentAiInsightPanel({
             <span>AI 맞춤 컨설팅 도우미 (원장님 전용)</span>
           </h3>
           <p className="text-[11px] font-medium text-slate-500 mt-0.5">
-            [{studentName}] 학생의 시험 오답과 최근 출결·숙제 데이터를 분석해 클리닉 처방과 월말 브리핑을 자동 생성합니다.
+            [{studentName}] 학생의 시험 오답 클리닉 처방과 최근 한 달 학원 학습(출결·숙제·진도·테스트) 월말 브리핑을 자동 생성합니다.
           </p>
         </div>
 
@@ -241,7 +241,7 @@ export default function StudentAiInsightPanel({
         <div className="bg-white rounded-2xl border border-violet-200/80 p-4 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <span className="text-xs sm:text-sm font-black text-violet-950">
-              📊 [{studentName}] 출결 · 숙제 · 성적 통합 월말 브리핑
+              📊 [{studentName}] 최근 한 달 학원 학습 월말 브리핑 (출결 · 숙제 · 진도 · 테스트)
             </span>
             <button
               type="button"

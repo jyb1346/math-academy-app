@@ -1872,6 +1872,16 @@ export default function TeacherScoresPage() {
                     )}
                   </div>
 
+                  {/* ✨ 원장님 전용 AI 클리닉 체크리스트(4번) & 월말 종합 브리핑(5번) — 성적 미등록 학생도 월말 브리핑 가능 */}
+                  {currentStudent && (
+                    <StudentAiInsightPanel
+                      studentId={currentStudent.id}
+                      studentName={currentStudent.name}
+                      activeExam={activeDetailExam}
+                      onApplyClinicMemo={activeDetailExam ? handleApplyAiClinicMemo : null}
+                    />
+                  )}
+
                   {/* 성적이 아직 1건도 없을 때 */}
                   {studentExams.length === 0 ? (
                     <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3 shadow-2xs">
@@ -2255,16 +2265,6 @@ export default function TeacherScoresPage() {
                             </div>
                           </div>
                         )}
-
-                      {/* 2-4. ✨ 원장님 전용 AI 클리닉 체크리스트(4번) & 월말 종합 브리핑(5번) */}
-                      {currentStudent && (
-                        <StudentAiInsightPanel
-                          studentId={currentStudent.id}
-                          studentName={currentStudent.name}
-                          activeExam={activeDetailExam}
-                          onApplyClinicMemo={activeDetailExam ? handleApplyAiClinicMemo : null}
-                        />
-                      )}
 
                       {/* 3. 시간순 성적 변화 추이 차트 (영어 뱃지 및 잠재점수 제거) */}
                       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">

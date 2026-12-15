@@ -35,6 +35,13 @@ export default function ExamPaperModal({
   const [quickObjText, setQuickObjText] = useState('');
   const [quickEssayText, setQuickEssayText] = useState('');
 
+  // 📋 기존 시험지 검색/필터 복사 패널 상태
+  const [showCopyPicker, setShowCopyPicker] = useState(false);
+  const [copySearch, setCopySearch] = useState('');
+  const [copySchoolFilter, setCopySchoolFilter] = useState('ALL');
+  const [copyGradeFilter, setCopyGradeFilter] = useState('ALL');
+  const [copyYearFilter, setCopyYearFilter] = useState('ALL');
+
   // 번호 구간 일괄 지정 상태
   const [rangeStart, setRangeStart] = useState('1');
   const [rangeEnd, setRangeEnd] = useState('5');
@@ -64,7 +71,55 @@ export default function ExamPaperModal({
     setShowQuickInput(false);
     setQuickObjText('');
     setQuickEssayText('');
+    setShowCopyPicker(false);
+    setCopySearch('');
+    setCopySchoolFilter('ALL');
+    setCopyGradeFilter('ALL');
+    setCopyYearFilter('ALL');
   }, [isOpen, editingPaper, initialMeta]);
+
+  // 기존 시험지 필터 옵션 & 스마트 정렬 (현재 입력 중인 학교·학년과 일치하는 시험지를 최상단 추천)
+  const copyFilterOptions = useMemo(() => {
+    const schools = Array.from(
+      new Set((existingPapers || []).map((p) => p.school_name).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, 'ko'));
+    const grades = Array.from(
+      new Set((existingPapers || []).map((p) => p.grade_code).filter(Boolean))
+    );
+    const years = Array.from(
+      new Set((existingPapers || []).map((p) => String(p.exam_year || '')).filter(Boolean))
+    ).sort((a, b) => Number(b) - Number(a));
+    return { schools, grades, years };
+  }, [existingPapers]);
+
+  const filteredCopyPapers = useMemo(() => {
+    const q = copySearch.trim().toLowerCase();
+    const curSchool = schoolName.trim();
+    const curGrade = gradeCode;
+
+    return [...(existingPapers || [])]
+      .filter((p) => {
+        if (copySchoolFilter !== 'ALL' && p.school_name !== copySchoolFilter) return false;
+        if (copyGradeFilter !== 'ALL' && p.grade_code !== copyGradeFilter) return false;
+        if (copyYearFilter !== 'ALL' && String(p.exam_year) !== copyYearFilter) return false;
+        if (q) {
+          const periodObj = INTERNAL_EXAM_PERIODS.find((ep) => ep.id === p.exam_period);
+          const hay = `${p.school_name} ${p.exam_year} ${p.grade_code} ${p.subject} ${periodObj?.label || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .map((p) => {
+        const sameSchool = Boolean(curSchool && p.school_name === curSchool);
+        const sameGrade = Boolean(curGrade && p.grade_code === curGrade);
+        const matchScore = (sameSchool ? 2 : 0) + (sameGrade ? 1 : 0);
+        return { ...p, _isRecommended: sameSchool && sameGrade, _matchScore: matchScore };
+      })
+      .sort((a, b) => {
+        if (b._matchScore !== a._matchScore) return b._matchScore - a._matchScore;
+        return Number(b.exam_year || 0) - Number(a.exam_year || 0);
+      });
+  }, [existingPapers, copySearch, copySchoolFilter, copyGradeFilter, copyYearFilter, schoolName, gradeCode]);
 
   const totals = useMemo(() => {
     let objPts = 0;
@@ -470,24 +525,17 @@ export default function ExamPaperModal({
                   ⚡ 배점 한 줄 직접 입력
                 </button>
                 {existingPapers.length > 0 && (
-                  <select
-                    defaultValue=""
-                    onChange={(e) => {
-                      const found = existingPapers.find((p) => p.id === e.target.value);
-                      if (found && Array.isArray(found.questions)) {
-                        setQuestions(found.questions.map((q) => ({ ...q })));
-                      }
-                      e.target.value = '';
-                    }}
-                    className="text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl bg-white text-slate-700 border border-slate-200 focus:outline-hidden"
+                  <button
+                    type="button"
+                    onClick={() => setShowCopyPicker((v) => !v)}
+                    className={`text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl border transition cursor-pointer whitespace-nowrap ${
+                      showCopyPicker
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                    }`}
                   >
-                    <option value="">📋 기존 시험지 구조 복사...</option>
-                    {existingPapers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.school_name} {p.exam_year} {p.grade_code} {p.subject} ({p.questions?.length || 0}문항)
-                      </option>
-                    ))}
-                  </select>
+                    📋 기존 시험지 찾기 ({existingPapers.length})
+                  </button>
                 )}
               </div>
             </div>
@@ -515,6 +563,129 @@ export default function ExamPaperModal({
             {aiNotes && (
               <div className="text-[11px] font-bold text-indigo-900 bg-white/90 border border-indigo-200 rounded-xl px-3 py-2">
                 💡 {aiNotes}
+              </div>
+            )}
+
+            {/* 📋 기존 시험지 검색·필터 복사 패널 */}
+            {showCopyPicker && existingPapers.length > 0 && (
+              <div className="bg-white border border-indigo-200 rounded-xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-black text-indigo-950">
+                    📋 기존 시험지 검색 및 구조 복사 ({filteredCopyPapers.length}개 표시)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowCopyPicker(false)}
+                    className="text-[11px] font-bold text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    닫기 ✕
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    placeholder="학교·과목·시험명 검색..."
+                    value={copySearch}
+                    onChange={(e) => setCopySearch(e.target.value)}
+                    className="col-span-2 sm:col-span-1 text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-semibold text-slate-800 focus:bg-white focus:border-indigo-400 focus:outline-hidden"
+                  />
+                  <select
+                    value={copySchoolFilter}
+                    onChange={(e) => setCopySchoolFilter(e.target.value)}
+                    className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700"
+                  >
+                    <option value="ALL">전체 학교 ({copyFilterOptions.schools.length})</option>
+                    {copyFilterOptions.schools.map((sc) => (
+                      <option key={sc} value={sc}>
+                        {sc}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={copyGradeFilter}
+                    onChange={(e) => setCopyGradeFilter(e.target.value)}
+                    className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700"
+                  >
+                    <option value="ALL">전체 학년</option>
+                    {copyFilterOptions.grades.map((g) => (
+                      <option key={g} value={g}>
+                        {ALL_GRADE_OPTIONS.find((opt) => opt.code === g)?.label || g}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={copyYearFilter}
+                    onChange={(e) => setCopyYearFilter(e.target.value)}
+                    className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 font-bold text-slate-700"
+                  >
+                    <option value="ALL">전체 연도</option>
+                    {copyFilterOptions.years.map((y) => (
+                      <option key={y} value={y}>
+                        {y}년
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                  {filteredCopyPapers.length === 0 ? (
+                    <div className="py-5 text-center text-xs font-bold text-slate-400">
+                      조건에 맞는 등록 시험지가 없습니다.
+                    </div>
+                  ) : (
+                    filteredCopyPapers.map((p) => {
+                      const periodLabel =
+                        INTERNAL_EXAM_PERIODS.find((ep) => ep.id === p.exam_period)?.label ||
+                        p.exam_period;
+                      const gradeLabel =
+                        ALL_GRADE_OPTIONS.find((opt) => opt.code === p.grade_code)?.label ||
+                        p.grade_code;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-indigo-50/50 transition ${
+                            p._isRecommended ? 'bg-indigo-50/40' : 'bg-white'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {p._isRecommended && (
+                                <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-indigo-600 text-white whitespace-nowrap">
+                                  ⭐ 추천
+                                </span>
+                              )}
+                              <span className="font-black text-slate-900 whitespace-nowrap">
+                                {p.school_name}
+                              </span>
+                              <span className="font-bold text-slate-600 whitespace-nowrap">
+                                {p.exam_year} {gradeLabel} {periodLabel}
+                              </span>
+                              <span className="text-[11px] font-bold text-indigo-700 whitespace-nowrap">
+                                · {p.subject}
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] font-semibold text-slate-400 mt-0.5 tabular-nums">
+                              총 {p.questions?.length || 0}문항 · 합계 {p.total_points}점
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (Array.isArray(p.questions)) {
+                                setQuestions(p.questions.map((q) => ({ ...q })));
+                                setShowCopyPicker(false);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 cursor-pointer whitespace-nowrap"
+                          >
+                            구조 복사
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
 

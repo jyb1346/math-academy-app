@@ -122,6 +122,7 @@ export default function TeacherScoresPage() {
   // 좌측 학생 필터 및 선택 상태
   const [selectedClassId, setSelectedClassId] = useState('ALL');
   const [selectedSchoolLevelFilter, setSelectedSchoolLevelFilter] = useState('ALL'); // 'ALL' | 'MIDDLE' | 'HIGH'
+  const [selectedGradeCodeFilter, setSelectedGradeCodeFilter] = useState('ALL'); // 'ALL' | 'E4'~'H3'
   const [selectedSchoolFilter, setSelectedSchoolFilter] = useState('ALL');
   const [studentSearch, setStudentSearch] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState('');
@@ -290,6 +291,33 @@ export default function TeacherScoresPage() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
   }, [studentProfiles, scores]);
 
+  // 학교급별 분류된 학교 목록 (고등학교 -> 중학교 -> 초등학교 -> 기타)
+  const groupedSchoolList = useMemo(() => {
+    const schoolLevelHint = {};
+    Object.values(studentProfiles).forEach((p) => {
+      const name = p?.school_name?.trim();
+      if (name && p?.school_level) schoolLevelHint[name] = p.school_level;
+    });
+    const high = [];
+    const middle = [];
+    const elementary = [];
+    const other = [];
+
+    schoolList.forEach((sch) => {
+      if (sch.endsWith('고') || sch.endsWith('고등학교') || schoolLevelHint[sch] === 'HIGH') {
+        high.push(sch);
+      } else if (sch.endsWith('중') || sch.endsWith('중학교') || schoolLevelHint[sch] === 'MIDDLE') {
+        middle.push(sch);
+      } else if (sch.endsWith('초') || sch.endsWith('초등학교') || schoolLevelHint[sch] === 'ELEMENTARY') {
+        elementary.push(sch);
+      } else {
+        other.push(sch);
+      }
+    });
+
+    return { high, middle, elementary, other };
+  }, [schoolList, studentProfiles]);
+
   // 학생별 소속 반 이름 맵
   const studentClassNamesMap = useMemo(() => {
     const classMap = {};
@@ -326,6 +354,9 @@ export default function TeacherScoresPage() {
       if (selectedSchoolLevelFilter !== 'ALL' && parsed.school_level !== selectedSchoolLevelFilter) {
         return false;
       }
+      if (selectedGradeCodeFilter !== 'ALL' && parsed.grade_code !== selectedGradeCodeFilter) {
+        return false;
+      }
       const stSchool = prof.school_name || st.school_name || '';
       if (selectedSchoolFilter !== 'ALL' && stSchool !== selectedSchoolFilter) {
         return false;
@@ -345,6 +376,7 @@ export default function TeacherScoresPage() {
     studentProfiles,
     selectedClassId,
     selectedSchoolLevelFilter,
+    selectedGradeCodeFilter,
     selectedSchoolFilter,
     studentSearch,
   ]);
@@ -1592,6 +1624,7 @@ export default function TeacherScoresPage() {
                       className={`lg:hidden text-[11px] font-bold px-2.5 py-1 rounded-lg border transition shrink-0 ${
                         mobileFilterOpen ||
                         selectedSchoolLevelFilter !== 'ALL' ||
+                        selectedGradeCodeFilter !== 'ALL' ||
                         selectedClassId !== 'ALL' ||
                         selectedSchoolFilter !== 'ALL' ||
                         studentSearch.trim()
@@ -1646,7 +1679,10 @@ export default function TeacherScoresPage() {
                       <button
                         key={lv.id}
                         type="button"
-                        onClick={() => setSelectedSchoolLevelFilter(lv.id)}
+                        onClick={() => {
+                          setSelectedSchoolLevelFilter(lv.id);
+                          setSelectedGradeCodeFilter('ALL');
+                        }}
                         className={`text-[11px] font-extrabold py-1.5 rounded-lg transition whitespace-nowrap ${
                           selectedSchoolLevelFilter === lv.id
                             ? 'bg-white text-slate-900 shadow-2xs'
@@ -1658,34 +1694,95 @@ export default function TeacherScoresPage() {
                     ))}
                   </div>
 
-                  {/* 반 필터 & 학교 필터 */}
+                  {/* 학교 필터(고등/중등 구분) & 학년 필터 */}
                   <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={selectedClassId}
-                      onChange={(e) => setSelectedClassId(e.target.value)}
-                      className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold text-slate-700 focus:outline-slate-400"
-                    >
-                      <option value="ALL">전체 반</option>
-                      {classes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-
                     <select
                       value={selectedSchoolFilter}
                       onChange={(e) => setSelectedSchoolFilter(e.target.value)}
                       className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold text-slate-700 focus:outline-slate-400"
                     >
                       <option value="ALL">전체 학교</option>
-                      {schoolList.map((sch) => (
-                        <option key={sch} value={sch}>
-                          {sch}
-                        </option>
-                      ))}
+                      {groupedSchoolList.high.length > 0 && (
+                        <optgroup label="🏫 고등학교">
+                          {groupedSchoolList.high.map((sch) => (
+                            <option key={sch} value={sch}>
+                              {sch}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {groupedSchoolList.middle.length > 0 && (
+                        <optgroup label="🏫 중학교">
+                          {groupedSchoolList.middle.map((sch) => (
+                            <option key={sch} value={sch}>
+                              {sch}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {groupedSchoolList.elementary.length > 0 && (
+                        <optgroup label="🏫 초등학교">
+                          {groupedSchoolList.elementary.map((sch) => (
+                            <option key={sch} value={sch}>
+                              {sch}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {groupedSchoolList.other.length > 0 && (
+                        <optgroup label="🏫 기타 학교">
+                          {groupedSchoolList.other.map((sch) => (
+                            <option key={sch} value={sch}>
+                              {sch}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+
+                    <select
+                      value={selectedGradeCodeFilter}
+                      onChange={(e) => setSelectedGradeCodeFilter(e.target.value)}
+                      className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold text-slate-700 focus:outline-slate-400"
+                    >
+                      <option value="ALL">전체 학년</option>
+                      {(selectedSchoolLevelFilter === 'ALL' || selectedSchoolLevelFilter === 'HIGH') && (
+                        <optgroup label="고등학교">
+                          <option value="H1">고1</option>
+                          <option value="H2">고2</option>
+                          <option value="H3">고3</option>
+                        </optgroup>
+                      )}
+                      {(selectedSchoolLevelFilter === 'ALL' || selectedSchoolLevelFilter === 'MIDDLE') && (
+                        <optgroup label="중학교">
+                          <option value="M1">중1</option>
+                          <option value="M2">중2</option>
+                          <option value="M3">중3</option>
+                        </optgroup>
+                      )}
+                      {selectedSchoolLevelFilter === 'ALL' && (
+                        <optgroup label="초등학교">
+                          <option value="E4">초4</option>
+                          <option value="E5">초5</option>
+                          <option value="E6">초6</option>
+                        </optgroup>
+                      )}
                     </select>
                   </div>
+
+                  {/* 반 필터 */}
+                  <select
+                    value={selectedClassId}
+                    onChange={(e) => setSelectedClassId(e.target.value)}
+                    className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold text-slate-700 focus:outline-slate-400"
+                  >
+                    <option value="ALL">전체 반</option>
+                    {classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
 
                   {/* 학생 이름/학교 검색 */}
                   <input

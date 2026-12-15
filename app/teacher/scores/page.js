@@ -2236,7 +2236,10 @@ export default function TeacherScoresPage() {
                                     </span>
                                   </div>
                                   {(() => {
-                                    const oe = analyzeObjectiveVsEssay(activeDetailExam);
+                                    const linkedPaper = activeDetailExam.exam_paper_id
+                                      ? examPapers.find((p) => p.id === activeDetailExam.exam_paper_id) || null
+                                      : null;
+                                    const oe = analyzeObjectiveVsEssay(activeDetailExam, linkedPaper);
                                     if (!oe) return null;
                                     return (
                                       <p

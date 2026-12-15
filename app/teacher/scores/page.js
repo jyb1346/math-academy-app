@@ -1698,7 +1698,22 @@ export default function TeacherScoresPage() {
                   <div className="grid grid-cols-2 gap-2">
                     <select
                       value={selectedSchoolFilter}
-                      onChange={(e) => setSelectedSchoolFilter(e.target.value)}
+                      onChange={(e) => {
+                        const nextSchool = e.target.value;
+                        setSelectedSchoolFilter(nextSchool);
+                        if (nextSchool !== 'ALL') {
+                          const isHigh = groupedSchoolList.high.includes(nextSchool);
+                          const isMid = groupedSchoolList.middle.includes(nextSchool);
+                          const isElem = groupedSchoolList.elementary.includes(nextSchool);
+                          if (
+                            (isHigh && selectedGradeCodeFilter !== 'ALL' && !selectedGradeCodeFilter.startsWith('H')) ||
+                            (isMid && selectedGradeCodeFilter !== 'ALL' && !selectedGradeCodeFilter.startsWith('M')) ||
+                            (isElem && selectedGradeCodeFilter !== 'ALL' && !selectedGradeCodeFilter.startsWith('E'))
+                          ) {
+                            setSelectedGradeCodeFilter('ALL');
+                          }
+                        }
+                      }}
                       className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold text-slate-700 focus:outline-slate-400"
                     >
                       <option value="ALL">전체 학교</option>
@@ -1740,34 +1755,49 @@ export default function TeacherScoresPage() {
                       )}
                     </select>
 
-                    <select
-                      value={selectedGradeCodeFilter}
-                      onChange={(e) => setSelectedGradeCodeFilter(e.target.value)}
-                      className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold text-slate-700 focus:outline-slate-400"
-                    >
-                      <option value="ALL">전체 학년</option>
-                      {(selectedSchoolLevelFilter === 'ALL' || selectedSchoolLevelFilter === 'HIGH') && (
-                        <optgroup label="고등학교">
-                          <option value="H1">고1</option>
-                          <option value="H2">고2</option>
-                          <option value="H3">고3</option>
-                        </optgroup>
-                      )}
-                      {(selectedSchoolLevelFilter === 'ALL' || selectedSchoolLevelFilter === 'MIDDLE') && (
-                        <optgroup label="중학교">
-                          <option value="M1">중1</option>
-                          <option value="M2">중2</option>
-                          <option value="M3">중3</option>
-                        </optgroup>
-                      )}
-                      {selectedSchoolLevelFilter === 'ALL' && (
-                        <optgroup label="초등학교">
-                          <option value="E4">초4</option>
-                          <option value="E5">초5</option>
-                          <option value="E6">초6</option>
-                        </optgroup>
-                      )}
-                    </select>
+                    {(() => {
+                      const effectiveLevel =
+                        selectedSchoolFilter !== 'ALL'
+                          ? groupedSchoolList.high.includes(selectedSchoolFilter)
+                            ? 'HIGH'
+                            : groupedSchoolList.middle.includes(selectedSchoolFilter)
+                            ? 'MIDDLE'
+                            : groupedSchoolList.elementary.includes(selectedSchoolFilter)
+                            ? 'ELEMENTARY'
+                            : selectedSchoolLevelFilter
+                          : selectedSchoolLevelFilter;
+
+                      return (
+                        <select
+                          value={selectedGradeCodeFilter}
+                          onChange={(e) => setSelectedGradeCodeFilter(e.target.value)}
+                          className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold text-slate-700 focus:outline-slate-400"
+                        >
+                          <option value="ALL">전체 학년</option>
+                          {(effectiveLevel === 'ALL' || effectiveLevel === 'HIGH') && (
+                            <optgroup label="고등학교">
+                              <option value="H1">고1</option>
+                              <option value="H2">고2</option>
+                              <option value="H3">고3</option>
+                            </optgroup>
+                          )}
+                          {(effectiveLevel === 'ALL' || effectiveLevel === 'MIDDLE') && (
+                            <optgroup label="중학교">
+                              <option value="M1">중1</option>
+                              <option value="M2">중2</option>
+                              <option value="M3">중3</option>
+                            </optgroup>
+                          )}
+                          {(effectiveLevel === 'ALL' || effectiveLevel === 'ELEMENTARY') && (
+                            <optgroup label="초등학교">
+                              <option value="E4">초4</option>
+                              <option value="E5">초5</option>
+                              <option value="E6">초6</option>
+                            </optgroup>
+                          )}
+                        </select>
+                      );
+                    })()}
                   </div>
 
                   {/* 반 필터 */}

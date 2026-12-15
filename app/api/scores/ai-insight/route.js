@@ -65,6 +65,28 @@ const MONTHLY_BRIEFING_SCHEMA = {
   required: ['growth', 'habitsToFix', 'nextMonthPlan', 'kakaoScript'],
 };
 
+const PRIORITY_ACTIONS_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      description: '각 최우선 감점 항목별 개인 맞춤 피드백 목록',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: '감점 항목 key (예: skill_approach, mistake_essay)' },
+          action: {
+            type: 'string',
+            description: '학생의 실제 틀린 문항 번호·세부 유형·감점 폭을 녹여낸 자연스러운 개인 맞춤 피드백 (2문장, 120자 내외)',
+          },
+        },
+        required: ['key', 'action'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
 function extractOutputText(interaction) {
   if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
     return interaction.output_text.trim();
@@ -147,7 +169,12 @@ export async function POST(req) {
 
   try {
     const body = await req.json();
-    const mode = body.mode === 'MONTHLY_BRIEFING' ? 'MONTHLY_BRIEFING' : 'CLINIC_CHECKLIST';
+    const mode =
+      body.mode === 'MONTHLY_BRIEFING'
+        ? 'MONTHLY_BRIEFING'
+        : body.mode === 'PRIORITY_ACTIONS'
+        ? 'PRIORITY_ACTIONS'
+        : 'CLINIC_CHECKLIST';
     const studentId = String(body.studentId || '').trim();
     const studentName = String(body.studentName || '학생').trim();
 
@@ -217,6 +244,53 @@ export async function POST(req) {
         .join('\n');
 
       schema = CLINIC_CHECKLIST_SCHEMA;
+    } else if (mode === 'PRIORITY_ACTIONS') {
+      const examId = String(body.examId || '').trim();
+      const exam =
+        studentScores.find((sc) => sc.id === examId) ||
+        studentScores[studentScores.length - 1] ||
+        null;
+      const priorityKeys = Array.isArray(body.priorityKeys) ? body.priorityKeys : [];
+
+      if (!exam || priorityKeys.length === 0) {
+        return NextResponse.json(
+          { error: '맞춤 처방을 생성할 시험 또는 감점 항목이 없습니다.' },
+          { status: 400 }
+        );
+      }
+
+      const examTitle = formatExamFullLabel(exam);
+      const targetBlocks = priorityKeys.map((pk) => {
+        const cat = ERROR_REASON_CATEGORIES.find((c) => c.key === pk);
+        const lost = Number(exam.error_breakdown?.[pk]) || 0;
+        const matchedItems = (exam.wrong_items || [])
+          .filter((w) => w.reason_key === pk)
+          .map(
+            (w) =>
+              `${w.q_no}번(-${w.lost_points}/${w.points}점, ${w.unit_tag || ''}${w.topic ? `/${w.topic}` : ''})`
+          )
+          .join(', ');
+        return `- key="${pk}" (${cat?.label || pk}, -${lost}점): 해당 오답 문항 [${matchedItems || '문항 미지정'}]`;
+      });
+
+      prompt = [
+        '당신은 품수학 학원 원장님을 돕는 수학 학습 컨설턴트입니다.',
+        '아래 학생의 시험 오답 데이터를 바탕으로, 정형화된 템플릿 느낌이 나지 않는 [진짜 개인별 최우선 처방 피드백]을 각 감점 항목(key)마다 작성해 주세요.',
+        '',
+        `학생명: ${studentName} (${studentProfile.school_name || ''} ${studentProfile.grade_code || ''})`,
+        `시험: ${examTitle} (원점수 ${exam.raw_score ?? '-'}점)`,
+        `작성 대상 감점 항목:\n${targetBlocks.join('\n')}`,
+        exam.memo ? `원장님 참고 메모: ${exam.memo}` : '',
+        '',
+        '작성 규칙:',
+        '1. 각 key별로 정확히 1개씩 items 배열에 담아 반환하세요 (key 문자열 그대로 유지).',
+        '2. 학생이 실제로 틀린 문항 번호와 세부 유형(topic)을 자연스럽게 언급하며, 왜 감점되었고 다음 시험 전까지 구체적으로 무엇을 어떻게 훈련할지 2문장(100~140자)으로 따뜻하고 전문적으로 작성하세요.',
+        '3. "틀린 유형은 ~ 3회독하세요" 같은 기계적인 상투어 대신 학생 맞춤형 표현을 쓰세요.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      schema = PRIORITY_ACTIONS_SCHEMA;
     } else {
       // MONTHLY_BRIEFING: 최근 한 달 일일 평가(출결·숙제·진도·교재·단원테스트·6대역량·코멘트) 전용 — 내신 점수 제외
       const { data: evalRows, error: evalErr } = await db

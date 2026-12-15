@@ -104,6 +104,10 @@ export default function TeacherScoresPage() {
   const [showExamPaperModal, setShowExamPaperModal] = useState(false);
   const [editingExamPaper, setEditingExamPaper] = useState(null);
   const [examPaperModalMeta, setExamPaperModalMeta] = useState({});
+  const [generatingPriorities, setGeneratingPriorities] = useState(false);
+  const [editingPriorityKey, setEditingPriorityKey] = useState(null);
+  const [editingPriorityText, setEditingPriorityText] = useState('');
+  const [savingPriority, setSavingPriority] = useState(false);
 
   // 데이터 상태
   const [students, setStudents] = useState([]);
@@ -629,6 +633,124 @@ export default function TeacherScoresPage() {
       alert('✅ AI 클리닉 처방이 이 시험의 총평 메모에 저장되었습니다.');
     } catch (err) {
       alert(`메모 저장 실패: ${err.message}`);
+    }
+  };
+
+  // 최우선 처방 개별 문구 저장 (직접 수정 또는 초기화)
+  const handleSaveCustomPriority = async (priorityKey, newText) => {
+    if (!activeDetailExam) return;
+    setSavingPriority(true);
+    try {
+      const nextCustom = { ...(activeDetailExam.custom_priorities || {}) };
+      const trimmed = String(newText || '').trim();
+      if (trimmed) {
+        nextCustom[priorityKey] = trimmed;
+      } else {
+        delete nextCustom[priorityKey];
+      }
+      const res = await fetch('/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SAVE_SCORE',
+          syncSchoolStats: false,
+          score: {
+            ...activeDetailExam,
+            custom_priorities: nextCustom,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '처방 문구 저장 실패');
+      setScores(data.scores || []);
+      setEditingPriorityKey(null);
+      setEditingPriorityText('');
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
+    } finally {
+      setSavingPriority(false);
+    }
+  };
+
+  // ✨ AI 개인 맞춤 최우선 처방 자동 생성 & 즉시 저장
+  const handleGenerateAiPriorities = async (priorities) => {
+    if (!currentStudent || !activeDetailExam || !priorities?.length) return;
+    setGeneratingPriorities(true);
+    try {
+      const res = await fetch('/api/scores/ai-insight', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'PRIORITY_ACTIONS',
+          studentId: currentStudent.id,
+          studentName: currentStudent.name,
+          examId: activeDetailExam.id,
+          priorityKeys: priorities.map((p) => p.key),
+        }),
+      });
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error(`서버 응답 오류 (HTTP ${res.status})`);
+      }
+      if (!res.ok) throw new Error(data?.error || 'AI 처방 생성 시작 실패');
+
+      let finalResult = data.status === 'completed' ? data.result : null;
+      if (!finalResult && data.interactionId) {
+        for (let attempt = 0; attempt < 45; attempt++) {
+          await new Promise((r) => setTimeout(r, 2500));
+          const pollRes = await fetch(
+            `/api/scores/ai-insight?interactionId=${encodeURIComponent(data.interactionId)}`,
+            { cache: 'no-store' }
+          );
+          const pollText = await pollRes.text();
+          let pollData = null;
+          try {
+            pollData = JSON.parse(pollText);
+          } catch {
+            continue;
+          }
+          if (!pollRes.ok || pollData?.status === 'failed') {
+            throw new Error(pollData?.error || 'AI 처방 생성 실패');
+          }
+          if (pollData?.status === 'completed' && pollData?.result) {
+            finalResult = pollData.result;
+            break;
+          }
+        }
+      }
+
+      const items = Array.isArray(finalResult?.items) ? finalResult.items : [];
+      if (items.length === 0) throw new Error('생성된 처방 문구가 없습니다.');
+
+      const nextCustom = { ...(activeDetailExam.custom_priorities || {}) };
+      items.forEach((it) => {
+        if (it?.key && it?.action) {
+          nextCustom[it.key] = String(it.action).trim();
+        }
+      });
+
+      const saveRes = await fetch('/api/scores', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SAVE_SCORE',
+          syncSchoolStats: false,
+          score: {
+            ...activeDetailExam,
+            custom_priorities: nextCustom,
+          },
+        }),
+      });
+      const saveData = await saveRes.json();
+      if (!saveRes.ok) throw new Error(saveData.error || 'AI 처방 저장 실패');
+      setScores(saveData.scores || []);
+    } catch (err) {
+      alert(`AI 맞춤 처방 생성 실패: ${err.message}`);
+    } finally {
+      setGeneratingPriorities(false);
     }
   };
 
@@ -2501,7 +2623,7 @@ export default function TeacherScoresPage() {
                                 return (
                                   <>
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2">
+                                      <div className="flex items-center gap-2 flex-wrap">
                                         <span className="bg-slate-900 text-white text-[11px] font-extrabold px-2.5 py-0.5 rounded-md whitespace-nowrap">
                                           핵심 요약 및 최우선 처방
                                         </span>
@@ -2513,44 +2635,126 @@ export default function TeacherScoresPage() {
                                             : trendInsight?.title}
                                         </span>
                                       </div>
-                                      {trendInsight && priorities.length > 0 && (
-                                        <span className="text-[11px] font-bold text-slate-500">
-                                          {trendInsight.title}
-                                        </span>
-                                      )}
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        {trendInsight && priorities.length > 0 && (
+                                          <span className="text-[11px] font-bold text-slate-500">
+                                            {trendInsight.title}
+                                          </span>
+                                        )}
+                                        {priorities.length > 0 && (
+                                          <button
+                                            type="button"
+                                            disabled={generatingPriorities}
+                                            onClick={() => handleGenerateAiPriorities(priorities)}
+                                            className="text-[11px] font-extrabold px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white transition cursor-pointer whitespace-nowrap print:hidden"
+                                            title="이 학생의 틀린 문항과 세부 유형을 반영해 AI가 개인 맞춤 처방 문구를 작성·저장합니다"
+                                          >
+                                            {generatingPriorities ? '⏳ AI 처방 작성 중...' : '✨ AI 개인 맞춤 처방 생성'}
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
 
                                     {priorities.length > 0 && (
                                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                                        {priorities.map((p) => (
-                                          <div
-                                            key={p.key}
-                                            className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-3 space-y-1"
-                                          >
-                                            <div className="flex items-center justify-between gap-2">
-                                              <div className="flex items-center gap-1.5">
-                                                <span
-                                                  className={`text-[10px] font-black px-2 py-0.5 rounded whitespace-nowrap ${
-                                                    p.rank === 1
-                                                      ? 'bg-indigo-600 text-white'
-                                                      : 'bg-slate-200 text-slate-800'
-                                                  }`}
-                                                >
-                                                  {p.rank}순위 과제
-                                                </span>
-                                                <span className="text-xs font-black text-slate-900 whitespace-nowrap">
-                                                  {p.label}
-                                                </span>
+                                        {priorities.map((p) => {
+                                          const isEditingThis = editingPriorityKey === p.key;
+                                          return (
+                                            <div
+                                              key={p.key}
+                                              className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-3 space-y-1.5"
+                                            >
+                                              <div className="flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                  <span
+                                                    className={`text-[10px] font-black px-2 py-0.5 rounded whitespace-nowrap ${
+                                                      p.rank === 1
+                                                        ? 'bg-indigo-600 text-white'
+                                                        : 'bg-slate-200 text-slate-800'
+                                                    }`}
+                                                  >
+                                                    {p.rank}순위 과제
+                                                  </span>
+                                                  <span className="text-xs font-black text-slate-900 whitespace-nowrap">
+                                                    {p.label}
+                                                  </span>
+                                                  {p.isCustom && (
+                                                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                                                      맞춤 저장됨
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                  <span className="text-xs font-black text-rose-600 tabular-nums whitespace-nowrap">
+                                                    -{p.currVal}점
+                                                  </span>
+                                                  {!isEditingThis && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        setEditingPriorityKey(p.key);
+                                                        setEditingPriorityText(p.action);
+                                                      }}
+                                                      className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer whitespace-nowrap print:hidden"
+                                                    >
+                                                      ✏️ 수정
+                                                    </button>
+                                                  )}
+                                                </div>
                                               </div>
-                                              <span className="text-xs font-black text-rose-600 tabular-nums whitespace-nowrap">
-                                                -{p.currVal}점
-                                              </span>
+
+                                              {isEditingThis ? (
+                                                <div className="space-y-1.5 pt-1">
+                                                  <textarea
+                                                    rows={3}
+                                                    value={editingPriorityText}
+                                                    onChange={(e) => setEditingPriorityText(e.target.value)}
+                                                    className="w-full text-xs bg-slate-50 border border-indigo-300 rounded-lg p-2 font-medium text-slate-800 focus:outline-hidden focus:bg-white"
+                                                  />
+                                                  <div className="flex items-center justify-between gap-1.5">
+                                                    {p.isCustom ? (
+                                                      <button
+                                                        type="button"
+                                                        disabled={savingPriority}
+                                                        onClick={() => handleSaveCustomPriority(p.key, '')}
+                                                        className="text-[10.5px] font-bold text-slate-400 hover:text-rose-600 cursor-pointer"
+                                                      >
+                                                        자동 문구로 초기화
+                                                      </button>
+                                                    ) : (
+                                                      <span />
+                                                    )}
+                                                    <div className="flex items-center gap-1.5">
+                                                      <button
+                                                        type="button"
+                                                        disabled={savingPriority}
+                                                        onClick={() => {
+                                                          setEditingPriorityKey(null);
+                                                          setEditingPriorityText('');
+                                                        }}
+                                                        className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 cursor-pointer"
+                                                      >
+                                                        취소
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        disabled={savingPriority}
+                                                        onClick={() => handleSaveCustomPriority(p.key, editingPriorityText)}
+                                                        className="text-[11px] font-extrabold px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                                                      >
+                                                        {savingPriority ? '저장 중...' : '저장'}
+                                                      </button>
+                                                    </div>
+                                                  </div>
+                                                </div>
+                                              ) : (
+                                                <p className="text-xs font-medium text-slate-600 leading-relaxed pt-0.5">
+                                                  {p.action}
+                                                </p>
+                                              )}
                                             </div>
-                                            <p className="text-xs font-medium text-slate-600 leading-relaxed pt-0.5">
-                                              {p.action}
-                                            </p>
-                                          </div>
-                                        ))}
+                                          );
+                                        })}
                                       </div>
                                     )}
                                   </>

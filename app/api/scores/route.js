@@ -302,6 +302,14 @@ function normalizeScoreRecord(input, existingId, teacherId) {
     weak_units: Array.isArray(input.weak_units)
       ? input.weak_units.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 5)
       : [],
+    custom_priorities:
+      input.custom_priorities && typeof input.custom_priorities === 'object' && !Array.isArray(input.custom_priorities)
+        ? Object.fromEntries(
+            Object.entries(input.custom_priorities)
+              .map(([k, v]) => [String(k), String(v || '').trim().slice(0, 500)])
+              .filter(([, v]) => Boolean(v))
+          )
+        : {},
     exam_paper_id: input.exam_paper_id ? String(input.exam_paper_id) : null,
     wrong_items: Array.isArray(input.wrong_items)
       ? input.wrong_items

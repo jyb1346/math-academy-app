@@ -1994,6 +1994,195 @@ export default function TeacherScoresPage() {
                     )}
                   </div>
 
+                  {/* 1-2. 학생 누적 시험 성적표 (이름/프로필 카드 바로 아래 배치) */}
+                  {studentExams.length > 0 && (
+                    <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+                        <div>
+                          <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+                            {currentStudent.name} 학생 누적 시험 성적표 ({filteredStudentExams.length}건)
+                          </h3>
+                          <p className="text-xs text-slate-500 font-medium mt-0.5">
+                            행을 클릭하면 하단 상세 분석 리포트가 해당 시험 기준으로 전환됩니다.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+                        <table className="w-full text-left border-collapse text-xs tabular-nums">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-600 font-black bg-slate-50 whitespace-nowrap">
+                              <th className="py-3 px-3.5">시험 구분</th>
+                              <th className="py-3 px-3">과목명</th>
+                              <th className="py-3 px-3 text-right">원점수</th>
+                              <th className="py-3 px-3 text-center">산출 등급 / 성취도</th>
+                              <th className="py-3 px-3 text-right">석차 / 백분위</th>
+                              <th className="py-3 px-3 text-right">학교 평균 (편차)</th>
+                              <th className="py-3 px-3 text-center">상위 누적 %</th>
+                              <th className="py-3 px-3">오답 감점 내역 및 메모</th>
+                              {!isConsultMode && (
+                                <th className="py-3 px-3 text-center print:hidden">관리</th>
+                              )}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 font-semibold">
+                            {filteredStudentExams.map((exam) => {
+                              const isSelectedRow = activeDetailExam?.id === exam.id;
+                              const pos = analyzeGradePosition(exam, profileGradeSystem);
+                              const resolvedGrade = exam.grade || pos?.actualGrade;
+                              const activeErrors = ERROR_REASON_CATEGORIES.filter(
+                                (c) => Number(exam.error_breakdown?.[c.key]) > 0
+                              );
+
+                              return (
+                                <tr
+                                  key={exam.id}
+                                  onClick={() => setSelectedExamIdForDetail(exam.id)}
+                                  className={`cursor-pointer transition ${
+                                    isSelectedRow
+                                      ? 'bg-indigo-50/60'
+                                      : 'hover:bg-slate-50/90'
+                                  }`}
+                                >
+                                  <td className="py-3.5 px-3.5 whitespace-nowrap">
+                                    <div className="flex items-center gap-2">
+                                      <span
+                                        className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
+                                          exam.exam_category === 'INTERNAL'
+                                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
+                                            : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                                        }`}
+                                      >
+                                        {exam.exam_category === 'INTERNAL' ? '내신' : '모의'}
+                                      </span>
+                                      <span className="font-black text-slate-900">
+                                        {exam.exam_year}년 {formatExamShortLabel(exam)}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-3.5 px-3 text-slate-700 font-bold whitespace-nowrap">
+                                    {exam.subject}
+                                  </td>
+                                  <td className="py-3.5 px-3 text-right font-black text-slate-900 text-sm whitespace-nowrap">
+                                    <div>{exam.raw_score !== null ? `${exam.raw_score}점` : '-'}</div>
+                                    {(exam.objective_score !== null && exam.objective_score !== undefined ||
+                                      exam.essay_score !== null && exam.essay_score !== undefined) && (
+                                      <div className="text-[10px] font-bold text-slate-500 tabular-nums mt-0.5">
+                                        객 {exam.objective_score ?? '-'} / 서 {exam.essay_score ?? '-'}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                                    {pos?.isMiddle ? (
+                                      <div className="flex flex-col items-center">
+                                        <span className="font-black px-2.5 py-0.5 rounded-lg text-xs bg-indigo-600 text-white">
+                                          성취도 {pos.achievement}
+                                        </span>
+                                        {resolvedGrade && (
+                                          <span className="text-[10px] font-bold text-slate-500 mt-0.5 whitespace-nowrap">
+                                            (고교 {resolvedGrade}등급권)
+                                          </span>
+                                        )}
+                                      </div>
+                                    ) : resolvedGrade ? (
+                                      <span
+                                        className={`font-black px-2.5 py-1 rounded-lg text-xs inline-block ${
+                                          Number(resolvedGrade) <= 2
+                                            ? 'bg-indigo-600 text-white'
+                                            : 'bg-slate-100 text-slate-800 border border-slate-200'
+                                        }`}
+                                      >
+                                        {resolvedGrade}등급
+                                      </span>
+                                    ) : (
+                                      '-'
+                                    )}
+                                  </td>
+                                  <td className="py-3.5 px-3 text-right text-slate-700 whitespace-nowrap">
+                                    {exam.exam_category === 'INTERNAL'
+                                      ? exam.rank && exam.total_students
+                                        ? `${exam.rank}등 / ${exam.total_students}명`
+                                        : exam.rank
+                                        ? `${exam.rank}등`
+                                        : '-'
+                                      : exam.percentile !== null
+                                      ? `백분위 ${exam.percentile}%`
+                                      : '-'}
+                                  </td>
+                                  <td className="py-3.5 px-3 text-right text-slate-600 whitespace-nowrap">
+                                    {exam.school_mean !== null
+                                      ? `${exam.school_mean}점${
+                                          exam.school_std_dev ? ` (±${exam.school_std_dev})` : ''
+                                        }`
+                                      : '-'}
+                                  </td>
+                                  <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                                    {pos?.zScore !== null && pos?.zScore !== undefined ? (
+                                      <span className="text-indigo-700 font-black">
+                                        상위 {pos.topPct}%{' '}
+                                        <span className="text-slate-400 font-bold text-[11px]">
+                                          (Z {pos.zScore > 0 ? `+${pos.zScore}` : pos.zScore})
+                                        </span>
+                                      </span>
+                                    ) : pos?.topPct !== null ? (
+                                      <span className="text-slate-700 font-bold">
+                                        상위 {pos.topPct}%
+                                      </span>
+                                    ) : (
+                                      '-'
+                                    )}
+                                  </td>
+                                  <td className="py-3.5 px-3 min-w-[260px] max-w-[360px]">
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {activeErrors.map((cat) => (
+                                        <span
+                                          key={cat.key}
+                                          className={`text-[11px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
+                                            cat.recoverable
+                                              ? 'bg-rose-50 text-rose-700 border border-rose-200/80'
+                                              : 'bg-slate-100 text-slate-700 border border-slate-200/80'
+                                          }`}
+                                        >
+                                          {cat.shortLabel} -{exam.error_breakdown[cat.key]}점
+                                        </span>
+                                      ))}
+                                    </div>
+                                    {exam.memo && (
+                                      <div className="text-[11px] text-slate-500 truncate mt-1">
+                                        {exam.memo}
+                                      </div>
+                                    )}
+                                  </td>
+                                  {!isConsultMode && (
+                                    <td
+                                      className="py-3.5 px-3 text-center whitespace-nowrap print:hidden"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <button
+                                        onClick={() => handleOpenEditScoreModal(exam)}
+                                        className="text-indigo-600 hover:text-indigo-800 font-extrabold mr-2.5"
+                                      >
+                                        수정
+                                      </button>
+                                      <button
+                                        onClick={() =>
+                                          handleDeleteScore(exam.id, formatExamFullLabel(exam))
+                                        }
+                                        className="text-rose-500 hover:text-rose-700 font-bold"
+                                      >
+                                        삭제
+                                      </button>
+                                    </td>
+                                  )}
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                   {/* ✨ 원장님 전용 AI 클리닉 체크리스트(4번) & 월말 종합 브리핑(5번) — 성적 미등록 학생도 월말 브리핑 가능 */}
                   {currentStudent && (
                     <StudentAiInsightPanel
@@ -3061,193 +3250,6 @@ export default function TeacherScoresPage() {
                           )}
                         </div>
                       )}
-
-                      {/* 5. 학생 누적 성적 전체 이력 표 (잠재 점수 열 제거 & 줄바꿈 깨짐 방지 & 자동 산출 등급 표시) */}
-                      <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
-                          <div>
-                            <h3 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-                              {currentStudent.name} 학생 누적 시험 성적표 ({filteredStudentExams.length}건)
-                            </h3>
-                            <p className="text-xs text-slate-500 font-medium mt-0.5">
-                              행을 클릭하면 상단 상세 분석 리포트가 해당 시험 기준으로 전환됩니다.
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="overflow-x-auto rounded-xl border border-slate-200/80">
-                          <table className="w-full text-left border-collapse text-xs tabular-nums">
-                            <thead>
-                              <tr className="border-b border-slate-200 text-slate-600 font-black bg-slate-50 whitespace-nowrap">
-                                <th className="py-3 px-3.5">시험 구분</th>
-                                <th className="py-3 px-3">과목명</th>
-                                <th className="py-3 px-3 text-right">원점수</th>
-                                <th className="py-3 px-3 text-center">산출 등급 / 성취도</th>
-                                <th className="py-3 px-3 text-right">석차 / 백분위</th>
-                                <th className="py-3 px-3 text-right">학교 평균 (편차)</th>
-                                <th className="py-3 px-3 text-center">상위 누적 %</th>
-                                <th className="py-3 px-3">오답 감점 내역 및 메모</th>
-                                {!isConsultMode && (
-                                  <th className="py-3 px-3 text-center print:hidden">관리</th>
-                                )}
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 font-semibold">
-                              {filteredStudentExams.map((exam) => {
-                                const isSelectedRow = activeDetailExam?.id === exam.id;
-                                const pos = analyzeGradePosition(exam, profileGradeSystem);
-                                const resolvedGrade = exam.grade || pos?.actualGrade;
-                                const activeErrors = ERROR_REASON_CATEGORIES.filter(
-                                  (c) => Number(exam.error_breakdown?.[c.key]) > 0
-                                );
-
-                                return (
-                                  <tr
-                                    key={exam.id}
-                                    onClick={() => setSelectedExamIdForDetail(exam.id)}
-                                    className={`cursor-pointer transition ${
-                                      isSelectedRow
-                                        ? 'bg-indigo-50/60'
-                                        : 'hover:bg-slate-50/90'
-                                    }`}
-                                  >
-                                    <td className="py-3.5 px-3.5 whitespace-nowrap">
-                                      <div className="flex items-center gap-2">
-                                        <span
-                                          className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
-                                            exam.exam_category === 'INTERNAL'
-                                              ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80'
-                                              : 'bg-amber-50 text-amber-800 border border-amber-200/80'
-                                          }`}
-                                        >
-                                          {exam.exam_category === 'INTERNAL' ? '내신' : '모의'}
-                                        </span>
-                                        <span className="font-black text-slate-900">
-                                          {exam.exam_year}년 {formatExamShortLabel(exam)}
-                                        </span>
-                                      </div>
-                                    </td>
-                                    <td className="py-3.5 px-3 text-slate-700 font-bold whitespace-nowrap">
-                                      {exam.subject}
-                                    </td>
-                                    <td className="py-3.5 px-3 text-right font-black text-slate-900 text-sm whitespace-nowrap">
-                                      <div>{exam.raw_score !== null ? `${exam.raw_score}점` : '-'}</div>
-                                      {(exam.objective_score !== null && exam.objective_score !== undefined ||
-                                        exam.essay_score !== null && exam.essay_score !== undefined) && (
-                                        <div className="text-[10px] font-bold text-slate-500 tabular-nums mt-0.5">
-                                          객 {exam.objective_score ?? '-'} / 서 {exam.essay_score ?? '-'}
-                                        </div>
-                                      )}
-                                    </td>
-                                    <td className="py-3.5 px-3 text-center whitespace-nowrap">
-                                      {pos?.isMiddle ? (
-                                        <div className="flex flex-col items-center">
-                                          <span className="font-black px-2.5 py-0.5 rounded-lg text-xs bg-indigo-600 text-white">
-                                            성취도 {pos.achievement}
-                                          </span>
-                                          {resolvedGrade && (
-                                            <span className="text-[10px] font-bold text-slate-500 mt-0.5 whitespace-nowrap">
-                                              (고교 {resolvedGrade}등급권)
-                                            </span>
-                                          )}
-                                        </div>
-                                      ) : resolvedGrade ? (
-                                        <span
-                                          className={`font-black px-2.5 py-1 rounded-lg text-xs inline-block ${
-                                            Number(resolvedGrade) <= 2
-                                              ? 'bg-indigo-600 text-white'
-                                              : 'bg-slate-100 text-slate-800 border border-slate-200'
-                                          }`}
-                                        >
-                                          {resolvedGrade}등급
-                                        </span>
-                                      ) : (
-                                        '-'
-                                      )}
-                                    </td>
-                                    <td className="py-3.5 px-3 text-right text-slate-700 whitespace-nowrap">
-                                      {exam.exam_category === 'INTERNAL'
-                                        ? exam.rank && exam.total_students
-                                          ? `${exam.rank}등 / ${exam.total_students}명`
-                                          : exam.rank
-                                          ? `${exam.rank}등`
-                                          : '-'
-                                        : exam.percentile !== null
-                                        ? `백분위 ${exam.percentile}%`
-                                        : '-'}
-                                    </td>
-                                    <td className="py-3.5 px-3 text-right text-slate-600 whitespace-nowrap">
-                                      {exam.school_mean !== null
-                                        ? `${exam.school_mean}점${
-                                            exam.school_std_dev ? ` (±${exam.school_std_dev})` : ''
-                                          }`
-                                        : '-'}
-                                    </td>
-                                    <td className="py-3.5 px-3 text-center whitespace-nowrap">
-                                      {pos?.zScore !== null && pos?.zScore !== undefined ? (
-                                        <span className="text-indigo-700 font-black">
-                                          상위 {pos.topPct}%{' '}
-                                          <span className="text-slate-400 font-bold text-[11px]">
-                                            (Z {pos.zScore > 0 ? `+${pos.zScore}` : pos.zScore})
-                                          </span>
-                                        </span>
-                                      ) : pos?.topPct !== null ? (
-                                        <span className="text-slate-700 font-bold">
-                                          상위 {pos.topPct}%
-                                        </span>
-                                      ) : (
-                                        '-'
-                                      )}
-                                    </td>
-                                    <td className="py-3.5 px-3 min-w-[260px] max-w-[360px]">
-                                      <div className="flex flex-wrap gap-1.5">
-                                        {activeErrors.map((cat) => (
-                                          <span
-                                            key={cat.key}
-                                            className={`text-[11px] font-bold px-2 py-0.5 rounded-md whitespace-nowrap ${
-                                              cat.recoverable
-                                                ? 'bg-rose-50 text-rose-700 border border-rose-200/80'
-                                                : 'bg-slate-100 text-slate-700 border border-slate-200/80'
-                                            }`}
-                                          >
-                                            {cat.shortLabel} -{exam.error_breakdown[cat.key]}점
-                                          </span>
-                                        ))}
-                                      </div>
-                                      {exam.memo && (
-                                        <div className="text-[11px] text-slate-500 truncate mt-1">
-                                          {exam.memo}
-                                        </div>
-                                      )}
-                                    </td>
-                                    {!isConsultMode && (
-                                      <td
-                                        className="py-3.5 px-3 text-center whitespace-nowrap print:hidden"
-                                        onClick={(e) => e.stopPropagation()}
-                                      >
-                                        <button
-                                          onClick={() => handleOpenEditScoreModal(exam)}
-                                          className="text-indigo-600 hover:text-indigo-800 font-extrabold mr-2.5"
-                                        >
-                                          수정
-                                        </button>
-                                        <button
-                                          onClick={() =>
-                                            handleDeleteScore(exam.id, formatExamFullLabel(exam))
-                                          }
-                                          className="text-rose-500 hover:text-rose-700 font-bold"
-                                        >
-                                          삭제
-                                        </button>
-                                      </td>
-                                    )}
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
                     </>
                   )}
                 </>

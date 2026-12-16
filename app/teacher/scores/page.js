@@ -30,6 +30,10 @@ import {
   detectDistortedDistribution,
   analyzeObjectiveVsEssay,
   aggregateWeakUnits,
+  getGradeCutoffRanks,
+  calculateWeightedSemesterTotal,
+  simulateFinalTargetScores,
+  analyzeAchievementDistribution,
 } from '@/lib/scoreUtils';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 import PromoteGradesModal from '@/components/PromoteGradesModal';
@@ -73,9 +77,13 @@ const INITIAL_EXAM_FORM = {
   grade: '',
   manual_grade: '',
   rank: '',
+  tied_count: '',
   total_students: '',
   school_mean: '',
   school_std_dev: '',
+  achievement_level: '',
+  achievement_dist: { A: '', B: '', C: '', D: '', E: '' },
+  semester_weights: { mid_weight: 30, final_weight: 30, perf_weight: 40, perf_score: 40 },
   percentile: '',
   standard_score: '',
   error_breakdown: {
@@ -150,6 +158,15 @@ export default function TeacherScoresPage() {
 
   // 학부모 상담 브리핑 모드 (편집 버튼 숨김 & 깔끔 뷰)
   const [isConsultMode, setIsConsultMode] = useState(false);
+
+  // 중간고사 직후 기말고사 목표 점수 시뮬레이터 설정
+  const [simConfig, setSimConfig] = useState({
+    midWeight: 30,
+    finalWeight: 30,
+    perfWeight: 40,
+    perfScore: 40,
+    customTarget: 85,
+  });
 
   // 탭 2: 시험별 엑셀형 일괄 입력 상태
   const [batchMeta, setBatchMeta] = useState({
@@ -540,9 +557,24 @@ export default function TeacherScoresPage() {
       grade: exam.grade ?? '',
       manual_grade: exam.manual_grade ?? '',
       rank: exam.rank ?? '',
+      tied_count: exam.tied_count ?? '',
       total_students: exam.total_students ?? '',
       school_mean: exam.school_mean ?? '',
       school_std_dev: exam.school_std_dev ?? '',
+      achievement_level: exam.achievement_level || '',
+      achievement_dist: {
+        A: exam.achievement_dist?.A ?? '',
+        B: exam.achievement_dist?.B ?? '',
+        C: exam.achievement_dist?.C ?? '',
+        D: exam.achievement_dist?.D ?? '',
+        E: exam.achievement_dist?.E ?? '',
+      },
+      semester_weights: {
+        mid_weight: exam.semester_weights?.mid_weight ?? 30,
+        final_weight: exam.semester_weights?.final_weight ?? 30,
+        perf_weight: exam.semester_weights?.perf_weight ?? 40,
+        perf_score: exam.semester_weights?.perf_score ?? (exam.semester_weights?.perf_weight ?? 40),
+      },
       percentile: exam.percentile ?? '',
       standard_score: exam.standard_score ?? '',
       error_breakdown: {
@@ -577,7 +609,7 @@ export default function TeacherScoresPage() {
         Number(sc.school_grade) === Number(examForm.exam_grade || examForm.school_grade) &&
         sc.exam_period === examForm.exam_period &&
         sc.subject === examForm.subject &&
-        (sc.school_mean !== null || sc.school_std_dev !== null || sc.total_students !== null)
+        (sc.school_mean !== null || sc.school_std_dev !== null || sc.total_students !== null || Boolean(sc.achievement_dist))
     );
     return match || null;
   }, [scores, profileSchoolName, examForm.exam_category, examForm.exam_year, examForm.school_level, examForm.school_grade, examForm.exam_period, examForm.subject]);
@@ -2215,6 +2247,11 @@ export default function TeacherScoresPage() {
                                         }`}
                                       >
                                         {resolvedGrade}등급
+                                        {exam.achievement_level ? ` · ${exam.achievement_level}` : ''}
+                                      </span>
+                                    ) : exam.achievement_level ? (
+                                      <span className="font-black px-2 py-0.5 rounded-md text-[11px] inline-block bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        성취도 {exam.achievement_level}
                                       </span>
                                     ) : (
                                       '-'
@@ -2223,9 +2260,9 @@ export default function TeacherScoresPage() {
                                   <td className="py-2 px-2.5 text-right text-slate-700">
                                     {exam.exam_category === 'INTERNAL'
                                       ? exam.rank && exam.total_students
-                                        ? `${exam.rank}/${exam.total_students}`
+                                        ? `${exam.rank}${exam.tied_count > 1 ? `(${exam.tied_count})` : ''}/${exam.total_students}`
                                         : exam.rank
-                                        ? `${exam.rank}등`
+                                        ? `${exam.rank}${exam.tied_count > 1 ? `(${exam.tied_count})` : ''}등`
                                         : '-'
                                       : exam.percentile !== null
                                       ? `${exam.percentile}%`
@@ -2452,10 +2489,19 @@ export default function TeacherScoresPage() {
                                   </span>
                                   {activeDetailExam.rank && activeDetailExam.total_students && (
                                     <span className="text-xs font-bold text-slate-500 tabular-nums whitespace-nowrap">
-                                      {activeDetailExam.rank}등 / {activeDetailExam.total_students}명
+                                      {activeDetailExam.rank}
+                                      {activeDetailExam.tied_count > 1
+                                        ? `(${activeDetailExam.tied_count})`
+                                        : ''}
+                                      등 / {activeDetailExam.total_students}명
                                     </span>
                                   )}
                                 </div>
+                                {activeDetailExam.tied_count > 1 && activeGradeAnalysis?.effectiveRank && (
+                                  <p className="text-[11px] font-bold text-indigo-600 mt-1 tabular-nums">
+                                    동석차 {activeDetailExam.tied_count}명 → 중간석차 {activeGradeAnalysis.effectiveRank}등 기준 산출
+                                  </p>
+                                )}
                                 {activeGradeAnalysis?.topPct !== null && (
                                   <div className="mt-2.5">
                                     <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -2470,6 +2516,24 @@ export default function TeacherScoresPage() {
                                     </div>
                                   </div>
                                 )}
+                                {!activeGradeAnalysis?.isMiddle &&
+                                  Array.isArray(activeGradeAnalysis?.gradeCutoffRanks) &&
+                                  activeGradeAnalysis.gradeCutoffRanks.length > 0 && (
+                                    <div className="mt-2.5 flex flex-wrap gap-1 tabular-nums">
+                                      {activeGradeAnalysis.gradeCutoffRanks.slice(0, 5).map((c) => (
+                                        <span
+                                          key={c.grade}
+                                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                                            activeGradeAnalysis.actualGrade === c.grade
+                                              ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                                              : 'bg-slate-50 text-slate-500 border border-slate-200/80'
+                                          }`}
+                                        >
+                                          {c.grade}등급 ~{c.maxRank}등
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
                               </div>
                             </div>
 
@@ -2570,9 +2634,67 @@ export default function TeacherScoresPage() {
                                   </strong>
                                 </>
                               ) : (
-                                <span>학교 평균·표준편차 입력 시 상대 난이도가 분석됩니다</span>
+                                <span>학교 평균 또는 성취도 분포 입력 시 난이도가 분석됩니다</span>
                               )}
                             </div>
+                            {(() => {
+                              const achDist = analyzeAchievementDistribution(
+                                activeDetailExam.achievement_dist
+                              );
+                              if (!achDist) return null;
+                              const barColors = {
+                                A: 'bg-indigo-600',
+                                B: 'bg-sky-500',
+                                C: 'bg-emerald-500',
+                                D: 'bg-amber-400',
+                                E: 'bg-rose-400',
+                              };
+                              return (
+                                <div className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-extrabold text-slate-700">
+                                      성취도별 분포
+                                      {activeDetailExam.achievement_level
+                                        ? ` (학생: ${activeDetailExam.achievement_level})`
+                                        : ''}
+                                    </span>
+                                    <span className="font-bold text-indigo-700 truncate">
+                                      {achDist.badge}
+                                    </span>
+                                  </div>
+                                  <div className="w-full h-2 rounded-full overflow-hidden flex bg-slate-100">
+                                    {['A', 'B', 'C', 'D', 'E'].map((lv) => {
+                                      const pct = achDist.parsed[lv];
+                                      if (!pct || pct <= 0) return null;
+                                      return (
+                                        <div
+                                          key={lv}
+                                          className={`${barColors[lv]} h-full`}
+                                          style={{ width: `${Math.min(100, pct)}%` }}
+                                          title={`${lv}: ${pct}%`}
+                                        />
+                                      );
+                                    })}
+                                  </div>
+                                  <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] font-bold text-slate-500 tabular-nums">
+                                    {['A', 'B', 'C', 'D', 'E'].map((lv) =>
+                                      achDist.parsed[lv] !== null ? (
+                                        <span
+                                          key={lv}
+                                          className={
+                                            activeDetailExam.achievement_level === lv
+                                              ? 'text-indigo-700 font-black underline'
+                                              : ''
+                                          }
+                                        >
+                                          {lv} {achDist.parsed[lv]}%
+                                        </span>
+                                      ) : null
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                             {(() => {
                               const dist = detectDistortedDistribution(activeDetailExam);
                               if (!dist.isDistorted) return null;
@@ -2585,6 +2707,123 @@ export default function TeacherScoresPage() {
                           </div>
                         </div>
                       )}
+
+                      {/* 2-1. 중간고사 직후 기말고사 목표 점수 시뮬레이터 (고등 1차/2차 중간고사 전용) */}
+                      {activeDetailExam &&
+                        activeDetailExam.exam_category === 'INTERNAL' &&
+                        !isMiddleSchoolRecord(activeDetailExam) &&
+                        (activeDetailExam.exam_period === '1_MID' ||
+                          activeDetailExam.exam_period === '2_MID') &&
+                        activeDetailExam.raw_score !== null && (() => {
+                          const targets = Array.from(
+                            new Set([90, 85, 80, 75, Number(simConfig.customTarget) || 85])
+                          ).sort((a, b) => b - a);
+                          const simResults = simulateFinalTargetScores({
+                            midScore: activeDetailExam.raw_score,
+                            midWeight: simConfig.midWeight,
+                            finalWeight: simConfig.finalWeight,
+                            perfWeight: simConfig.perfWeight,
+                            perfScore: simConfig.perfScore,
+                            targetTotals: targets,
+                          });
+                          const maxPossible = simResults[0]?.maxPossibleTotal ?? null;
+
+                          return (
+                            <div className="bg-gradient-to-r from-indigo-50/80 via-white to-violet-50/70 rounded-2xl border border-indigo-200/80 px-5 py-4 shadow-2xs space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div>
+                                  <h4 className="text-xs sm:text-sm font-black text-indigo-950 flex items-center gap-1.5">
+                                    🎯 기말고사 목표 점수 시뮬레이터
+                                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                                      중간 {activeDetailExam.raw_score}점 기준
+                                    </span>
+                                  </h4>
+                                  <p className="text-[11px] font-bold text-slate-600 mt-0.5">
+                                    학교 반영비율과 수행평가 예상 점수를 기준으로, 학기 최종 목표 점수 달성에 필요한 <strong>기말고사 원점수</strong>를 즉시 계산합니다.
+                                    {maxPossible !== null && (
+                                      <span className="ml-1.5 text-indigo-700 font-extrabold">
+                                        (기말 100점 시 최대 {maxPossible}점)
+                                      </span>
+                                    )}
+                                  </p>
+                                </div>
+                                {!isConsultMode && (
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-700 tabular-nums shrink-0">
+                                    <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1">
+                                      <span>1차%</span>
+                                      <input
+                                        type="number"
+                                        value={simConfig.midWeight}
+                                        onChange={(e) =>
+                                          setSimConfig((p) => ({ ...p, midWeight: Number(e.target.value) || 0 }))
+                                        }
+                                        className="w-9 text-center font-black text-indigo-700 focus:outline-hidden"
+                                      />
+                                    </label>
+                                    <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1">
+                                      <span>2차%</span>
+                                      <input
+                                        type="number"
+                                        value={simConfig.finalWeight}
+                                        onChange={(e) =>
+                                          setSimConfig((p) => ({ ...p, finalWeight: Number(e.target.value) || 0 }))
+                                        }
+                                        className="w-9 text-center font-black text-indigo-700 focus:outline-hidden"
+                                      />
+                                    </label>
+                                    <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1">
+                                      <span>수행점수</span>
+                                      <input
+                                        type="number"
+                                        step="any"
+                                        value={simConfig.perfScore}
+                                        onChange={(e) =>
+                                          setSimConfig((p) => ({ ...p, perfScore: Number(e.target.value) || 0 }))
+                                        }
+                                        className="w-10 text-center font-black text-emerald-700 focus:outline-hidden"
+                                      />
+                                      <span className="text-slate-400">/{simConfig.perfWeight}</span>
+                                    </label>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
+                                {simResults.slice(0, 4).map((r) => (
+                                  <div
+                                    key={r.targetTotal}
+                                    className={`rounded-xl px-3.5 py-2.5 border ${
+                                      !r.achievable
+                                        ? 'bg-slate-50/80 border-slate-200 text-slate-400'
+                                        : r.alreadySecured
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                        : 'bg-white border-indigo-200/80 text-slate-900 shadow-2xs'
+                                    }`}
+                                  >
+                                    <div className="text-[11px] font-bold text-slate-500">
+                                      학기 최종 <strong className="text-slate-800">{r.targetTotal}점</strong> 목표
+                                    </div>
+                                    <div className="mt-1 text-base font-black">
+                                      {!r.achievable ? (
+                                        <span className="text-xs font-extrabold text-rose-500">
+                                          달성 불가 ({r.requiredFinalRaw}점 필요)
+                                        </span>
+                                      ) : r.alreadySecured ? (
+                                        <span className="text-sm font-black text-emerald-700">
+                                          이미 확보 완료
+                                        </span>
+                                      ) : (
+                                        <span className="text-indigo-700">
+                                          기말 {r.requiredFinalRaw}점
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                       {/* 2-2. 취약 단원 태그 & 누적 취약 단원 TOP 3 */}
                       {activeDetailExam &&
@@ -4573,13 +4812,43 @@ export default function TeacherScoresPage() {
                 </div>
               </div>
 
-              {/* 같은 학교 기존 평균/표준편차 자동 불러오기 알림 */}
+              {/* 시험 시기별 실제 통지표 맞춤 입력 가이드 */}
+              {examForm.exam_category === 'INTERNAL' && examForm.school_level !== 'MIDDLE' && (
+                <div
+                  className={`rounded-2xl px-3.5 py-2.5 text-[11px] font-bold border leading-relaxed ${
+                    examForm.exam_period === '1_SEMESTER' || examForm.exam_period === '2_SEMESTER'
+                      ? 'bg-violet-50/70 border-violet-200 text-violet-900'
+                      : examForm.exam_period === '1_FINAL' || examForm.exam_period === '2_FINAL'
+                      ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                      : 'bg-sky-50/70 border-sky-200 text-sky-900'
+                  }`}
+                >
+                  {examForm.exam_period === '1_SEMESTER' || examForm.exam_period === '2_SEMESTER' ? (
+                    <>
+                      📌 <strong>학기 최종(합산) 성적 통지표 입력:</strong> 1차·2차 지필 + 수행평가 합산 원점수, 확정 석차등급, 최종 석차(동석차수), 성취도(A~E) 및 분포비율을 기록합니다.
+                    </>
+                  ) : examForm.exam_period === '1_FINAL' || examForm.exam_period === '2_FINAL' ? (
+                    <>
+                      📌 <strong>기말고사 지필 분석 입력:</strong> 학교 통지표에는 기말 단독 석차·평균이 나오지 않습니다. 여기에는 <strong>기말 시험지 원점수와 문항별 오답 분석</strong>만 기록하고, 최종 석차·등급은 <strong>학기 최종(합산)</strong>에 입력하세요.
+                    </>
+                  ) : (
+                    <>
+                      📌 <strong>중간고사 통지표 입력:</strong> 시험지 원점수·오답 분석을 먼저 기록하고, 중간 통지표 배부 후 <strong>석차(동석차수)·수강자수·과목평균</strong>을 넣으면 통지표에 없는 <strong>예상 등급과 등급컷까지 남은 등수</strong>가 자동 산출됩니다.
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* 같은 학교 기존 평균/표준편차/분포 자동 불러오기 알림 */}
               {matchedSchoolStatsForModal && (
                 <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-indigo-900">
                     <strong>{profileSchoolName}</strong>의 동일 시험 통계(평균{' '}
-                    {matchedSchoolStatsForModal.school_mean ?? '-'} / 편차{' '}
-                    {matchedSchoolStatsForModal.school_std_dev ?? '-'})가 등록되어 있습니다.
+                    {matchedSchoolStatsForModal.school_mean ?? '-'}
+                    {matchedSchoolStatsForModal.total_students
+                      ? ` / 수강자 ${matchedSchoolStatsForModal.total_students}명`
+                      : ''}
+                    {matchedSchoolStatsForModal.achievement_dist ? ' / 성취도 분포 포함' : ''})가 등록되어 있습니다.
                   </span>
                   <button
                     type="button"
@@ -4592,65 +4861,176 @@ export default function TeacherScoresPage() {
                           matchedSchoolStatsForModal.school_std_dev ?? p.school_std_dev,
                         total_students:
                           matchedSchoolStatsForModal.total_students ?? p.total_students,
+                        achievement_dist: matchedSchoolStatsForModal.achievement_dist
+                          ? {
+                              A: matchedSchoolStatsForModal.achievement_dist.A ?? p.achievement_dist?.A ?? '',
+                              B: matchedSchoolStatsForModal.achievement_dist.B ?? p.achievement_dist?.B ?? '',
+                              C: matchedSchoolStatsForModal.achievement_dist.C ?? p.achievement_dist?.C ?? '',
+                              D: matchedSchoolStatsForModal.achievement_dist.D ?? p.achievement_dist?.D ?? '',
+                              E: matchedSchoolStatsForModal.achievement_dist.E ?? p.achievement_dist?.E ?? '',
+                            }
+                          : p.achievement_dist,
                       }))
                     }
-                    className="bg-indigo-600 text-white font-extrabold px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap"
+                    className="bg-indigo-600 text-white font-extrabold px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap cursor-pointer"
                   >
                     자동 채우기
                   </button>
                 </div>
               )}
 
-              {/* 학기 최종(합산) 선택 시 중간·기말 성적 자동 합산 불러오기 배너 */}
-              {matchedSemesterMidFinalForModal && (
-                <div className="bg-violet-50 border border-violet-200 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <p className="font-black text-violet-950">
-                      같은 학기 중간·기말고사 기록이 확인되었습니다.
-                    </p>
-                    <p className="text-[11px] font-bold text-violet-700 mt-0.5">
-                      {matchedSemesterMidFinalForModal.mid
-                        ? `중간 ${matchedSemesterMidFinalForModal.mid.raw_score ?? '-'}점`
-                        : '중간 미입력'}{' '}
-                      ·{' '}
-                      {matchedSemesterMidFinalForModal.fin
-                        ? `기말 ${matchedSemesterMidFinalForModal.fin.raw_score ?? '-'}점`
-                        : '기말 미입력'}{' '}
-                      → 평균{' '}
-                      <strong className="underline">
-                        {matchedSemesterMidFinalForModal.avgScore ?? '-'}점
-                      </strong>{' '}
-                      및 오답 감점 합산 불러오기 가능
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExamForm((p) => ({
-                        ...p,
-                        raw_score:
-                          matchedSemesterMidFinalForModal.avgScore ?? p.raw_score,
-                        objective_score:
-                          matchedSemesterMidFinalForModal.avgObjScore ?? p.objective_score,
-                        essay_score:
-                          matchedSemesterMidFinalForModal.avgEssayScore ?? p.essay_score,
-                        school_mean:
-                          matchedSemesterMidFinalForModal.avgMean ?? p.school_mean,
-                        school_std_dev:
-                          matchedSemesterMidFinalForModal.avgStd ?? p.school_std_dev,
-                        total_students:
-                          matchedSemesterMidFinalForModal.totalStudents ?? p.total_students,
-                        error_breakdown:
-                          matchedSemesterMidFinalForModal.combinedBreakdown ||
-                          p.error_breakdown,
-                      }))
-                    }
-                    className="bg-violet-600 hover:bg-violet-700 text-white font-extrabold px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap"
-                  >
-                    중간+기말 합산 채우기
-                  </button>
-                </div>
-              )}
+              {/* 학기 최종(합산) 선택 시: NEIS 반영비율(1차·2차·수행평가) 합산 계산기 */}
+              {examForm.exam_category === 'INTERNAL' &&
+                (examForm.exam_period === '1_SEMESTER' || examForm.exam_period === '2_SEMESTER') && (() => {
+                  const sw = examForm.semester_weights || {
+                    mid_weight: 30,
+                    final_weight: 30,
+                    perf_weight: 40,
+                    perf_score: 40,
+                  };
+                  const midRaw = matchedSemesterMidFinalForModal?.mid?.raw_score ?? null;
+                  const finRaw = matchedSemesterMidFinalForModal?.fin?.raw_score ?? null;
+                  const weightedRes = calculateWeightedSemesterTotal({
+                    midScore: midRaw,
+                    finalScore: finRaw,
+                    midWeight: sw.mid_weight,
+                    finalWeight: sw.final_weight,
+                    perfWeight: sw.perf_weight,
+                    perfScore: sw.perf_score,
+                  });
+
+                  return (
+                    <div className="bg-violet-50 border border-violet-200 rounded-2xl p-3.5 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-black text-violet-950">
+                            🧮 학기 최종 반영비율 합산 계산기 (1차 지필 + 2차 지필 + 수행평가)
+                          </p>
+                          <p className="text-[11px] font-bold text-violet-700 mt-0.5">
+                            {midRaw !== null ? `중간 ${midRaw}점` : '중간 미입력'} ·{' '}
+                            {finRaw !== null ? `기말 ${finRaw}점` : '기말 미입력'}
+                            {weightedRes && midRaw !== null && finRaw !== null ? (
+                              <>
+                                {' '}
+                                → 합계{' '}
+                                <strong className="underline text-violet-950">
+                                  {weightedRes.total}점 (원점수 {weightedRes.rounded})
+                                </strong>
+                              </>
+                            ) : (
+                              ' (중간·기말 원점수가 입력되면 자동 합산됩니다)'
+                            )}
+                          </p>
+                        </div>
+                        {matchedSemesterMidFinalForModal && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExamForm((p) => ({
+                                ...p,
+                                raw_score:
+                                  midRaw !== null && finRaw !== null && weightedRes
+                                    ? String(weightedRes.total)
+                                    : matchedSemesterMidFinalForModal.avgScore ?? p.raw_score,
+                                total_students:
+                                  matchedSemesterMidFinalForModal.totalStudents ?? p.total_students,
+                                error_breakdown:
+                                  matchedSemesterMidFinalForModal.combinedBreakdown ||
+                                  p.error_breakdown,
+                              }))
+                            }
+                            className="bg-violet-600 hover:bg-violet-700 text-white font-extrabold px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap cursor-pointer"
+                          >
+                            반영비율 합산 적용
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-extrabold text-violet-800 mb-0.5">
+                            1차(중간) 반영 %
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            value={sw.mid_weight ?? 30}
+                            onChange={(e) =>
+                              setExamForm((p) => ({
+                                ...p,
+                                semester_weights: {
+                                  ...(p.semester_weights || { mid_weight: 30, final_weight: 30, perf_weight: 40, perf_score: 40 }),
+                                  mid_weight: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full text-xs bg-white border border-violet-200 rounded-lg px-2.5 py-1.5 font-black text-slate-900 tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-extrabold text-violet-800 mb-0.5">
+                            2차(기말) 반영 %
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            value={sw.final_weight ?? 30}
+                            onChange={(e) =>
+                              setExamForm((p) => ({
+                                ...p,
+                                semester_weights: {
+                                  ...(p.semester_weights || { mid_weight: 30, final_weight: 30, perf_weight: 40, perf_score: 40 }),
+                                  final_weight: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full text-xs bg-white border border-violet-200 rounded-lg px-2.5 py-1.5 font-black text-slate-900 tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-extrabold text-violet-800 mb-0.5">
+                            수행평가 반영 %
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            value={sw.perf_weight ?? 40}
+                            onChange={(e) =>
+                              setExamForm((p) => ({
+                                ...p,
+                                semester_weights: {
+                                  ...(p.semester_weights || { mid_weight: 30, final_weight: 30, perf_weight: 40, perf_score: 40 }),
+                                  perf_weight: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full text-xs bg-white border border-violet-200 rounded-lg px-2.5 py-1.5 font-black text-slate-900 tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-extrabold text-violet-800 mb-0.5">
+                            수행 취득점수 (만점 {sw.perf_weight || 40})
+                          </label>
+                          <input
+                            type="number"
+                            step="any"
+                            value={sw.perf_score ?? 40}
+                            onChange={(e) =>
+                              setExamForm((p) => ({
+                                ...p,
+                                semester_weights: {
+                                  ...(p.semester_weights || { mid_weight: 30, final_weight: 30, perf_weight: 40, perf_score: 40 }),
+                                  perf_score: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-full text-xs bg-white border border-violet-200 rounded-lg px-2.5 py-1.5 font-black text-slate-900 tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
               {/* 2. 점수 · 석차 · 자동 등급 · 표준편차 */}
               <div className="space-y-3">
@@ -4708,8 +5088,8 @@ export default function TeacherScoresPage() {
                     <div className="space-y-3">
                       {examForm.exam_category === 'INTERNAL' ? (
                         <>
-                          {/* 1행: 성적 지표 3칸 (원점수만 우선 입력해도 저장 가능) */}
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          {/* 1행: 성적 지표 4칸 (원점수 · 전교 석차 · 동석차수 · 수강자 수) */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                             <div>
                               <label className="block text-[11px] font-extrabold text-slate-700 mb-1 whitespace-nowrap">
                                 원점수 (100점 만점) <span className="text-indigo-600">*</span>
@@ -4717,7 +5097,7 @@ export default function TeacherScoresPage() {
                               <input
                                 type="number"
                                 step="any"
-                                placeholder="예: 86.5"
+                                placeholder="예: 82.8"
                                 value={examForm.raw_score}
                                 onChange={(e) =>
                                   setExamForm((p) => ({ ...p, raw_score: e.target.value }))
@@ -4730,12 +5110,12 @@ export default function TeacherScoresPage() {
                               <label className="block text-[11px] font-extrabold text-slate-700 mb-1 whitespace-nowrap">
                                 전교 석차{' '}
                                 <span className="text-[10px] font-semibold text-slate-400">
-                                  (성적표 배부 후)
+                                  (통지표)
                                 </span>
                               </label>
                               <input
                                 type="number"
-                                placeholder="예: 14"
+                                placeholder="예: 71"
                                 value={examForm.rank}
                                 onChange={(e) =>
                                   setExamForm((p) => ({ ...p, rank: e.target.value }))
@@ -4746,14 +5126,33 @@ export default function TeacherScoresPage() {
 
                             <div>
                               <label className="block text-[11px] font-extrabold text-slate-700 mb-1 whitespace-nowrap">
-                                수강자 수{' '}
+                                동석차수{' '}
                                 <span className="text-[10px] font-semibold text-slate-400">
-                                  (성적표 배부 후)
+                                  (괄호 숫자)
                                 </span>
                               </label>
                               <input
                                 type="number"
-                                placeholder="예: 260"
+                                min="1"
+                                placeholder="예: 3 → 71(3)"
+                                value={examForm.tied_count ?? ''}
+                                onChange={(e) =>
+                                  setExamForm((p) => ({ ...p, tied_count: e.target.value }))
+                                }
+                                className="w-full text-sm bg-white border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 rounded-xl px-3.5 py-2.5 font-black text-slate-900 focus:outline-hidden tabular-nums"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-[11px] font-extrabold text-slate-700 mb-1 whitespace-nowrap">
+                                수강자 수{' '}
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                  (통지표)
+                                </span>
+                              </label>
+                              <input
+                                type="number"
+                                placeholder="예: 344"
                                 value={examForm.total_students}
                                 onChange={(e) =>
                                   setExamForm((p) => ({ ...p, total_students: e.target.value }))
@@ -4838,18 +5237,18 @@ export default function TeacherScoresPage() {
                             </div>
 
                             <div>
-                              <label className="block text-[11px] font-bold text-slate-600 mb-1 whitespace-nowrap">
-                                학교 표준편차 (선택)
+                              <label className="block text-[11px] font-bold text-slate-500 mb-1 whitespace-nowrap">
+                                표준편차 <span className="text-[10px] font-normal text-slate-400">(통지표 미표기)</span>
                               </label>
                               <input
                                 type="number"
                                 step="any"
-                                placeholder="예: 18.5"
+                                placeholder="선택 입력"
                                 value={examForm.school_std_dev}
                                 onChange={(e) =>
                                   setExamForm((p) => ({ ...p, school_std_dev: e.target.value }))
                                 }
-                                className="w-full text-sm bg-white border border-slate-200 focus:border-indigo-500 rounded-xl px-3 py-2 font-bold text-slate-800 focus:outline-hidden tabular-nums"
+                                className="w-full text-sm bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-indigo-500 rounded-xl px-3 py-2 font-bold text-slate-700 focus:outline-hidden tabular-nums"
                               />
                             </div>
                           </div>
@@ -4893,7 +5292,11 @@ export default function TeacherScoresPage() {
                                   {modalAutoGrade.topPct !== null && (
                                     <span className="text-xs font-extrabold text-slate-600 whitespace-nowrap">
                                       상위 {modalAutoGrade.topPct}%
-                                      {modalAutoGrade.source === 'Z_SCORE' ? ' (평균·편차 추정)' : ''}
+                                      {modalAutoGrade.tiedCount
+                                        ? ` (중간석차 ${modalAutoGrade.effectiveRank}등)`
+                                        : modalAutoGrade.source === 'Z_SCORE'
+                                        ? ' (평균·편차 추정)'
+                                        : ''}
                                     </span>
                                   )}
                                   {modalAutoGrade.isManualOverride && (
@@ -4939,6 +5342,90 @@ export default function TeacherScoresPage() {
                               </select>
                             </div>
                           </div>
+
+                          {/* 수강자수 입력 시 등급별 커트라인 인원 미리보기 (5등급제/9등급제) */}
+                          {examForm.school_level !== 'MIDDLE' && Number(examForm.total_students) > 0 && (() => {
+                            const cuts = getGradeCutoffRanks(examForm.total_students, profileGradeSystem);
+                            if (cuts.length === 0) return null;
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px] font-bold text-slate-600 tabular-nums">
+                                <span className="text-slate-400 font-extrabold">
+                                  {profileGradeSystem}등급제 인원컷({examForm.total_students}명):
+                                </span>
+                                {cuts.slice(0, 5).map((c) => (
+                                  <span
+                                    key={c.grade}
+                                    className={`px-2 py-0.5 rounded-md border ${
+                                      displayModalGrade === c.grade
+                                        ? 'bg-indigo-600 text-white border-indigo-600 font-black'
+                                        : 'bg-white text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {c.grade}등급 ~{c.maxRank}등
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
+
+                          {/* 학기말 성적 통지표: 성취도(A~E) & 성취도별 분포비율 (%) */}
+                          {examForm.school_level !== 'MIDDLE' &&
+                            (examForm.exam_period === '1_SEMESTER' ||
+                              examForm.exam_period === '2_SEMESTER' ||
+                              Boolean(examForm.achievement_level) ||
+                              Object.values(examForm.achievement_dist || {}).some((v) => v !== '' && v !== null && v !== undefined)) && (
+                              <div className="bg-emerald-50/60 border border-emerald-200/90 rounded-2xl p-3.5 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-xs font-black text-emerald-950">
+                                    📊 학기말 성취도 및 성취도별 분포비율 (%)
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-bold text-emerald-800">학생 성취도:</span>
+                                    {['', 'A', 'B', 'C', 'D', 'E'].map((lv) => (
+                                      <button
+                                        key={lv || 'NONE'}
+                                        type="button"
+                                        onClick={() =>
+                                          setExamForm((p) => ({ ...p, achievement_level: lv }))
+                                        }
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
+                                          (examForm.achievement_level || '') === lv
+                                            ? 'bg-emerald-600 text-white shadow-2xs'
+                                            : 'bg-white text-slate-600 border border-emerald-200 hover:bg-emerald-100/60'
+                                        }`}
+                                      >
+                                        {lv || '미입력'}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-5 gap-2">
+                                  {['A', 'B', 'C', 'D', 'E'].map((lv) => (
+                                    <div key={lv}>
+                                      <label className="block text-[10px] font-extrabold text-emerald-800 mb-0.5 text-center">
+                                        {lv} 비율 (%)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="any"
+                                        placeholder="예: 12.5"
+                                        value={examForm.achievement_dist?.[lv] ?? ''}
+                                        onChange={(e) =>
+                                          setExamForm((p) => ({
+                                            ...p,
+                                            achievement_dist: {
+                                              ...(p.achievement_dist || { A: '', B: '', C: '', D: '', E: '' }),
+                                              [lv]: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="w-full text-xs text-center bg-white border border-emerald-200 focus:border-emerald-500 rounded-lg px-2 py-1.5 font-black text-slate-900 focus:outline-hidden tabular-nums"
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                         </>
                       ) : (
                         <>

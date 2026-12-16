@@ -1525,28 +1525,28 @@ export default function TeacherScoresPage() {
   return (
     <div className="min-h-screen bg-slate-50 print:bg-white pb-28 print:pb-4 font-sans text-slate-800 antialiased">
       {/* 상단 고정 헤더 (인쇄 시 숨김) */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 px-4 sm:px-6 py-3.5 print:hidden">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-          <div className="flex items-center gap-3">
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 px-4 sm:px-6 py-3 print:hidden">
+        <div className="max-w-7xl mx-auto flex flex-col xl:flex-row justify-between items-start xl:items-center gap-2.5">
+          <div className="flex items-center gap-3 min-w-0 w-full xl:w-auto">
             <button
               onClick={() => router.push('/teacher/dashboard')}
-              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-2 rounded-xl transition shrink-0"
+              className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-2 rounded-xl transition shrink-0 whitespace-nowrap"
             >
               ← 교무실로
             </button>
-            <div className="h-5 w-[1px] bg-slate-200 hidden sm:block" />
-            <div>
-              <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+            <div className="h-5 w-[1px] bg-slate-200 hidden sm:block shrink-0" />
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight break-keep">
                 중·고등 수학 성적 추이 및 오답 분석
               </h1>
-              <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+              <p className="text-[11px] text-slate-500 font-medium mt-0.5 hidden sm:block break-keep">
                 중등 성취평가(A~E·고교 환산 등급)와 고교 내신·모의고사 추이 및 7대 감점 원인을 정밀 분석합니다
               </p>
             </div>
           </div>
 
           {/* 상단 모드 전환 탭 + 시험지 문항표 + 엑셀 백업 & 일괄 진급 */}
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto justify-start xl:justify-end">
             <button
               type="button"
               onClick={() => {

@@ -208,6 +208,15 @@ function normalizeScoreRecord(input, existingId, teacherId) {
       ? Number(input.rank)
       : null;
 
+  const tiedCountRaw =
+    input.tied_count !== '' && input.tied_count !== null && input.tied_count !== undefined
+      ? Number(input.tied_count)
+      : null;
+  const tiedCount =
+    tiedCountRaw !== null && !isNaN(tiedCountRaw) && tiedCountRaw > 1
+      ? Math.floor(tiedCountRaw)
+      : null;
+
   const totalStudents =
     input.total_students !== '' &&
     input.total_students !== null &&
@@ -253,6 +262,7 @@ function normalizeScoreRecord(input, existingId, teacherId) {
     {
       exam_category: examCategory,
       rank,
+      tied_count: tiedCount,
       total_students: totalStudents,
       raw_score: rawScore,
       school_mean: schoolMean,
@@ -264,6 +274,44 @@ function normalizeScoreRecord(input, existingId, teacherId) {
     gradeSystem
   );
   const grade = autoGradeRes.grade;
+
+  // 성취도 (A~E) 및 성취도별 분포비율 (2022 개정 NEIS 통지표 대응)
+  const rawAchLevel = String(input.achievement_level || '').trim().toUpperCase();
+  const achievementLevel = ['A', 'B', 'C', 'D', 'E'].includes(rawAchLevel) ? rawAchLevel : '';
+
+  let achievementDist = null;
+  if (input.achievement_dist && typeof input.achievement_dist === 'object') {
+    const parsedDist = {};
+    let hasDist = false;
+    ['A', 'B', 'C', 'D', 'E'].forEach((lv) => {
+      const v = input.achievement_dist[lv];
+      if (v !== '' && v !== null && v !== undefined && !isNaN(Number(v))) {
+        parsedDist[lv] = Number(v);
+        hasDist = true;
+      } else {
+        parsedDist[lv] = null;
+      }
+    });
+    if (hasDist) achievementDist = parsedDist;
+  }
+
+  // 학기 최종 반영비율 및 수행평가 취득점수 (지필1% / 지필2% / 수행% / 수행점수)
+  let semesterWeights = null;
+  if (input.semester_weights && typeof input.semester_weights === 'object') {
+    const sw = input.semester_weights;
+    const midW = sw.mid_weight !== '' && sw.mid_weight !== null && sw.mid_weight !== undefined && !isNaN(Number(sw.mid_weight)) ? Number(sw.mid_weight) : null;
+    const finW = sw.final_weight !== '' && sw.final_weight !== null && sw.final_weight !== undefined && !isNaN(Number(sw.final_weight)) ? Number(sw.final_weight) : null;
+    const perfW = sw.perf_weight !== '' && sw.perf_weight !== null && sw.perf_weight !== undefined && !isNaN(Number(sw.perf_weight)) ? Number(sw.perf_weight) : null;
+    const perfS = sw.perf_score !== '' && sw.perf_score !== null && sw.perf_score !== undefined && !isNaN(Number(sw.perf_score)) ? Number(sw.perf_score) : null;
+    if (midW !== null || finW !== null || perfW !== null || perfS !== null) {
+      semesterWeights = {
+        mid_weight: midW ?? 30,
+        final_weight: finW ?? 30,
+        perf_weight: perfW ?? 40,
+        perf_score: perfS,
+      };
+    }
+  }
 
   const eb = input.error_breakdown || {};
   const errorBreakdown = {
@@ -293,9 +341,13 @@ function normalizeScoreRecord(input, existingId, teacherId) {
     grade,
     manual_grade: manualGrade,
     rank,
+    tied_count: tiedCount,
     total_students: totalStudents,
     school_mean: schoolMean,
     school_std_dev: schoolStdDev,
+    achievement_level: achievementLevel,
+    achievement_dist: achievementDist,
+    semester_weights: semesterWeights,
     percentile,
     standard_score: standardScore,
     error_breakdown: errorBreakdown,
@@ -616,6 +668,8 @@ export async function POST(req) {
                 normalized.school_std_dev !== null ? normalized.school_std_dev : sc.school_std_dev;
               const nextTotal =
                 normalized.total_students !== null ? normalized.total_students : sc.total_students;
+              const nextAchDist =
+                normalized.achievement_dist ? normalized.achievement_dist : sc.achievement_dist || null;
               const peerGradeSys =
                 Number(store.studentProfiles[sc.student_id]?.grade_system) ||
                 (scLevel === 'MIDDLE' ? 5 : 9);
@@ -634,6 +688,7 @@ export async function POST(req) {
                 school_mean: nextMean,
                 school_std_dev: nextStdDev,
                 total_students: nextTotal,
+                achievement_dist: nextAchDist,
                 grade: peerAutoGrade.grade ?? sc.grade,
               };
             }

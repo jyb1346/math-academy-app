@@ -70,9 +70,10 @@ export default function AdminDashboard() {
   const [assignModalTeacherFilter, setAssignModalTeacherFilter] = useState('ALL');
   const [onlySelectedInModal, setOnlySelectedInModal] = useState(false);
 
-  // 신규 강사 계정 생성 폼
+  // 신규 강사 / 조교 계정 생성 폼
   const [teacherName, setTeacherName] = useState('');
   const [teacherEmail, setTeacherEmail] = useState('');
+  const [teacherRole, setTeacherRole] = useState('TEACHER');
 
   const router = useRouter();
 
@@ -120,28 +121,34 @@ export default function AdminDashboard() {
     }
   };
 
-  // 신규 강사 계정 생성
+  // 신규 강사 / 조교 계정 생성
   const handleCreateTeacher = async (e) => {
     e.preventDefault();
     if (!teacherName.trim() || !teacherEmail.trim()) {
-      return alert('강사 이름과 이메일/아이디를 입력해 주세요.');
+      return alert('이름과 이메일/아이디를 입력해 주세요.');
     }
 
     try {
       const res = await fetch('/api/admin/teachers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: teacherName.trim(), email: teacherEmail.trim() }),
+        body: JSON.stringify({
+          name: teacherName.trim(),
+          email: teacherEmail.trim(),
+          role: teacherRole,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '생성 실패');
 
-      alert(`[${teacherName}] 선생님 계정이 생성되었습니다.`);
+      const roleLabel = teacherRole === 'ASSISTANT' ? '클리닉 조교' : '선생님';
+      alert(`[${teacherName}] ${roleLabel} 계정이 생성되었습니다.\n초기 비밀번호: 1234`);
       setTeacherName('');
       setTeacherEmail('');
+      setTeacherRole('TEACHER');
       fetchAdminData(user.id);
     } catch (err) {
-      alert(`강사 계정 생성 실패: ${err.message}`);
+      alert(`계정 생성 실패: ${err.message}`);
     }
   };
 
@@ -386,6 +393,7 @@ export default function AdminDashboard() {
           name: editingStudent.name,
           email: editingStudent.email,
           parentPhone: editingStudent.parent_phone,
+          studentPhone: editingStudent.student_phone ?? '',
           teacherId: editingStudent.teacher_id,
           schoolName: editingStudent.school_name ?? '',
           gradeCode: editingStudent.grade_code || 'H1',
@@ -805,52 +813,75 @@ export default function AdminDashboard() {
               <h2 className="text-base font-extrabold text-slate-800 flex items-center gap-2">
                 <span>👨‍🏫</span> 학원 강사 계정 생성 및 삭제 관리
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">신규 선생님 계정을 생성하거나 기존 강사 계정을 삭제합니다. (초기 비밀번호: 1234)</p>
+              <p className="text-xs text-slate-400 mt-0.5">신규 선생님 또는 클리닉 조교 계정을 생성·관리합니다. (초기 비밀번호: 1234 · 조교는 로그인 시 오늘의 클리닉 관제판만 열립니다)</p>
             </div>
             <span className="bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold px-3 py-1 rounded-full">
               총 {allTeachers.length}명
             </span>
           </div>
 
-          <form onSubmit={handleCreateTeacher} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <form onSubmit={handleCreateTeacher} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <select
+              value={teacherRole}
+              onChange={(e) => setTeacherRole(e.target.value)}
+              className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-extrabold text-slate-800"
+            >
+              <option value="TEACHER">📘 선생님 (수업/교무실)</option>
+              <option value="ASSISTANT">🧑‍💻 조교 (오늘의 클리닉 전용)</option>
+            </select>
             <input
               type="text"
-              placeholder="선생님 이름 (예: 이선생)"
+              placeholder={teacherRole === 'ASSISTANT' ? '조교 이름 (예: 김조교)' : '선생님 이름 (예: 이선생)'}
               value={teacherName}
               onChange={(e) => setTeacherName(e.target.value)}
               className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800"
             />
             <input
               type="text"
-              placeholder="아이디/이메일 (예: teacher2@test.com)"
+              placeholder={teacherRole === 'ASSISTANT' ? '아이디 (예: ta1)' : '아이디/이메일 (예: teacher2@test.com)'}
               value={teacherEmail}
               onChange={(e) => setTeacherEmail(e.target.value)}
               className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800"
             />
             <button
               type="submit"
-              className="bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 rounded-2xl text-xs shadow-sm transition"
+              className={`text-white font-bold py-3 rounded-2xl text-xs shadow-sm transition cursor-pointer ${
+                teacherRole === 'ASSISTANT'
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-amber-600 hover:bg-amber-700'
+              }`}
             >
-              + 선생님 계정 생성
+              {teacherRole === 'ASSISTANT' ? '+ 조교 계정 생성' : '+ 선생님 계정 생성'}
             </button>
           </form>
 
-          {/* 강사 태그 리스트 & 삭제 버튼 */}
+          {/* 강사·조교 태그 리스트 & 삭제 버튼 */}
           <div className="flex flex-wrap gap-2.5 pt-2">
             {allTeachers.map((t) => (
               <div
                 key={t.id}
-                className="bg-slate-50 border border-slate-200/90 pl-3.5 pr-2.5 py-2 rounded-2xl text-xs font-bold text-slate-700 flex items-center gap-2.5 shadow-2xs"
+                className={`border pl-3.5 pr-2.5 py-2 rounded-2xl text-xs font-bold flex items-center gap-2.5 shadow-2xs ${
+                  t.role === 'ASSISTANT'
+                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                    : 'bg-slate-50 border-slate-200/90 text-slate-700'
+                }`}
               >
-                <span>{t.role === 'HEAD_TEACHER' ? '👑' : '📘'} {t.name}</span>
+                <span>
+                  {t.role === 'HEAD_TEACHER' ? '👑' : t.role === 'ASSISTANT' ? '🧑‍💻' : '📘'} {t.name}
+                </span>
+                {t.role === 'ASSISTANT' && (
+                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-600 text-white">
+                    조교
+                  </span>
+                )}
                 <span className="text-slate-400 font-normal">({t.email})</span>
 
                 {t.role !== 'HEAD_TEACHER' && (
                   <button
                     type="button"
                     onClick={() => handleDeleteTeacher(t.id, t.name, t.role)}
-                    className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 font-bold text-[11px] px-1.5 py-0.5 rounded-lg transition"
-                    title="강사 계정 삭제"
+                    className="text-rose-500 hover:text-rose-700 hover:bg-rose-50 font-bold text-[11px] px-1.5 py-0.5 rounded-lg transition cursor-pointer"
+                    title="계정 삭제"
                   >
                     삭제
                   </button>
@@ -887,7 +918,9 @@ export default function AdminDashboard() {
               onChange={(e) => setSelectedTeacherId(e.target.value)}
               className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-bold text-slate-700"
             >
-              {allTeachers.map((t) => (
+              {allTeachers
+                .filter((t) => t.role !== 'ASSISTANT')
+                .map((t) => (
                 <option key={t.id} value={t.id}>
                   👨‍🏫 담당: {t.name} 선생님
                 </option>
@@ -2007,15 +2040,27 @@ export default function AdminDashboard() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">📱 학부모 연락처 (알림톡 수신용)</label>
-                <input
-                  type="tel"
-                  placeholder="010-1234-5678"
-                  value={editingStudent.parent_phone || ''}
-                  onChange={(e) => setEditingStudent({ ...editingStudent, parent_phone: e.target.value })}
-                  className="w-full p-3 bg-amber-50/50 border border-amber-200 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-amber-400"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">📲 학생 본인 연락처 (클리닉 연락용)</label>
+                  <input
+                    type="tel"
+                    placeholder="010-0000-0000"
+                    value={editingStudent.student_phone || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, student_phone: e.target.value })}
+                    className="w-full p-3 bg-sky-50/50 border border-sky-200 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">📱 학부모 연락처 (알림톡 수신용)</label>
+                  <input
+                    type="tel"
+                    placeholder="010-1234-5678"
+                    value={editingStudent.parent_phone || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, parent_phone: e.target.value })}
+                    className="w-full p-3 bg-amber-50/50 border border-amber-200 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-amber-400"
+                  />
+                </div>
               </div>
 
               <div>
@@ -2025,7 +2070,9 @@ export default function AdminDashboard() {
                   onChange={(e) => setEditingStudent({ ...editingStudent, teacher_id: e.target.value })}
                   className="w-full p-3 bg-indigo-50/60 border border-indigo-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500"
                 >
-                  {allTeachers.map((t) => (
+                  {allTeachers
+                    .filter((t) => t.role !== 'ASSISTANT')
+                    .map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.role === 'HEAD_TEACHER' ? '👑' : '👨‍🏫'} {t.name} 선생님
                     </option>

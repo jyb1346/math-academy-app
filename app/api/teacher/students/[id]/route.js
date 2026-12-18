@@ -21,7 +21,7 @@ export async function PATCH(req, { params }) {
   }
 
   const body = await req.json();
-  const { name, email, parentPhone, teacherId, schoolName, gradeCode, schoolLevel, schoolGrade } = body;
+  const { name, email, parentPhone, studentPhone, teacherId, schoolName, gradeCode, schoolLevel, schoolGrade } = body;
 
   const { error: updateErr } = await db
     .from('users')
@@ -36,6 +36,7 @@ export async function PATCH(req, { params }) {
   if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });
 
   if (
+    studentPhone !== undefined ||
     schoolName !== undefined ||
     gradeCode !== undefined ||
     schoolLevel !== undefined ||
@@ -46,6 +47,10 @@ export async function PATCH(req, { params }) {
       const prev = store.studentProfiles[id] || {};
       const cleanSchool =
         schoolName !== undefined ? String(schoolName).trim() : prev.school_name || '';
+      const cleanStudentPhone =
+        studentPhone !== undefined
+          ? String(studentPhone || '').replace(/[^0-9]/g, '')
+          : prev.student_phone || '';
       const norm = normalizeSchoolLevelAndGrade({
         school_name: cleanSchool,
         grade_code: gradeCode ?? prev.grade_code,
@@ -55,6 +60,7 @@ export async function PATCH(req, { params }) {
       });
       store.studentProfiles[id] = {
         ...prev,
+        student_phone: cleanStudentPhone,
         school_name: cleanSchool,
         school_level: norm.school_level,
         school_grade: norm.school_grade,

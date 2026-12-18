@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireSession, requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
+import { loadScoreStore } from '@/lib/scoreStore';
 import {
   generateIntervalsWithAvailability,
   generateTeacherTimetableGrid,
@@ -9,6 +10,8 @@ import {
   serializeTargetMeta,
   getNowKSTDateAndTime,
   isClinicScheduleActiveAndUpcoming,
+  parseBookingMeta,
+  formatDateWithDayKo,
 } from '@/lib/clinicUtils';
 
 // GET /api/clinic/schedules — 클리닉 일정 및 예약 현황 조회
@@ -18,6 +21,7 @@ export async function GET(req) {
 
   const db = getSupabaseAdmin(req);
   const isStudent = user.role === 'STUDENT';
+  const isAssistant = user.role === 'ASSISTANT';
 
   try {
     const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
@@ -32,6 +36,9 @@ export async function GET(req) {
     // 학생인 경우 활성화된 오늘 이후 일정만 조회
     if (isStudent) {
       query = query.eq('is_active', true).gte('date', todayStr);
+    } else if (isAssistant) {
+      // 조교는 오늘 요일(당일) 클리닉 일정만 조회 가능
+      query = query.eq('date', todayStr);
     }
 
     const { data: schedules, error: schedErr } = await query;
@@ -167,35 +174,36 @@ export async function GET(req) {
 
     let userMap = {};
     if (studentIds.length > 0) {
-      const { data: userData } = await db
-        .from('users')
-        .select('id, name, email, parent_phone')
-        .in('id', studentIds);
+      const [{ data: userData }, scoreStore] = await Promise.all([
+        db
+          .from('users')
+          .select('id, name, email, parent_phone, teacher_id')
+          .in('id', studentIds),
+        loadScoreStore(db).catch(() => ({ studentProfiles: {} })),
+      ]);
+      const profMap = scoreStore?.studentProfiles || {};
       (userData || []).forEach((u) => {
-        userMap[u.id] = u;
+        const prof = profMap[u.id] || {};
+        userMap[u.id] = {
+          ...u,
+          student_phone: prof.student_phone || '',
+          school_name: prof.school_name || '',
+          grade_code: prof.grade_code || '',
+        };
       });
     }
 
     const bookingList = initialBookings.map((b) => {
-      let attended_at = b.attended_at || null;
-      let departed_at = b.departed_at || null;
-      let paused_at = b.paused_at || null;
-      let total_pause_minutes = b.total_pause_minutes || 0;
-      if (b.memo?.startsWith('{')) {
-        try {
-          const m = JSON.parse(b.memo);
-          if (!attended_at && m.attended_at) attended_at = m.attended_at;
-          if (!departed_at && m.departed_at) departed_at = m.departed_at;
-          if (!paused_at && m.paused_at) paused_at = m.paused_at;
-          if (!total_pause_minutes && m.total_pause_minutes) total_pause_minutes = m.total_pause_minutes;
-        } catch {}
-      }
+      const meta = parseBookingMeta(b);
       return {
         ...b,
-        attended_at,
-        departed_at,
-        paused_at,
-        total_pause_minutes,
+        attended_at: meta.attended_at,
+        departed_at: meta.departed_at,
+        paused_at: meta.paused_at,
+        total_pause_minutes: meta.total_pause_minutes,
+        assistant_memo: meta.assistant_memo,
+        assistant_memo_by: meta.assistant_memo_by,
+        assistant_memo_at: meta.assistant_memo_at,
         users: userMap[b.student_id] || { id: b.student_id, name: '학생' },
       };
     });
@@ -301,7 +309,7 @@ export async function GET(req) {
   }
 }
 
-// POST /api/clinic/schedules — 신규 클리닉 일정 개설 (교사/원장)
+// POST /api/clinic/schedules — 신규 클리닉 일정 개설 (교사/원장 전용, 하루 지정 & 주간 일괄 개설 모두 지원)
 export async function POST(req) {
   const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
@@ -309,6 +317,8 @@ export async function POST(req) {
   try {
     const body = await req.json();
     const {
+      mode = 'SINGLE', // 'SINGLE' | 'WEEKLY'
+      days = [], // WEEKLY 모드: [{ date, startTime, endTime }, ...]
       date,
       title = '클리닉 시간',
       startTime = '10:00',
@@ -324,8 +334,22 @@ export async function POST(req) {
       sendPush = false,
     } = body;
 
-    if (!date) {
-      return NextResponse.json({ error: '날짜를 선택해 주세요.' }, { status: 400 });
+    const targetDays =
+      mode === 'WEEKLY' && Array.isArray(days) && days.length > 0
+        ? days
+            .filter((d) => d && d.date)
+            .map((d) => ({
+              date: d.date,
+              startTime: d.startTime || startTime,
+              endTime: d.endTime || endTime,
+              title: d.title || title,
+            }))
+        : date
+        ? [{ date, startTime, endTime, title }]
+        : [];
+
+    if (targetDays.length === 0) {
+      return NextResponse.json({ error: '개설할 날짜를 1개 이상 선택해 주세요.' }, { status: 400 });
     }
 
     const db = getSupabaseAdmin(req);
@@ -336,60 +360,62 @@ export async function POST(req) {
       ? [targetClassId]
       : [];
 
-    const scheduleData = {
-      teacher_id: user.id,
-      date,
-      title: title.trim(),
-      start_time: startTime,
-      end_time: endTime,
-      slot_interval_minutes: Number(slotIntervalMinutes) || 30,
-      duration_minutes: Number(durationMinutes) || 120,
-      max_capacity: maxCapacity && Number(maxCapacity) > 0 ? Number(maxCapacity) : null,
-      target_type: targetType || 'TEACHER_STUDENTS',
-      target_class_id: targetType === 'CLASS' ? classIdsArray[0] || null : null,
-      target_class_ids: targetType === 'CLASS' ? classIdsArray : [],
-      target_student_ids: targetType === 'STUDENTS' ? targetStudentIds || [] : [],
-      notice: notice ? notice.trim() : null,
-      is_active: true,
-    };
+    const insertedSchedules = [];
 
-    let { data: inserted, error: insertErr } = await db
-      .from('clinic_schedules')
-      .insert([scheduleData])
-      .select('*')
-      .single();
+    for (const dayItem of targetDays) {
+      const scheduleData = {
+        teacher_id: user.id,
+        date: dayItem.date,
+        title: (dayItem.title || title || '클리닉 시간').trim(),
+        start_time: dayItem.startTime,
+        end_time: dayItem.endTime,
+        slot_interval_minutes: Number(slotIntervalMinutes) || 30,
+        duration_minutes: Number(durationMinutes) || 120,
+        max_capacity: maxCapacity && Number(maxCapacity) > 0 ? Number(maxCapacity) : null,
+        target_type: targetType || 'TEACHER_STUDENTS',
+        target_class_id: targetType === 'CLASS' ? classIdsArray[0] || null : null,
+        target_class_ids: targetType === 'CLASS' ? classIdsArray : [],
+        target_student_ids: targetType === 'STUDENTS' ? targetStudentIds || [] : [],
+        notice: notice ? notice.trim() : null,
+        is_active: true,
+      };
 
-    if (
-      insertErr &&
-      (insertErr.message?.includes('target_type') ||
-        insertErr.message?.includes('target_class_ids') ||
-        insertErr.message?.includes('target_student_ids') ||
-        insertErr.code === '42703')
-    ) {
-      // DB에 새 컬럼이 아직 없는 경우 notice에 메타데이터를 포함하여 호환 저장
-      const fallbackData = { ...scheduleData };
-      delete fallbackData.target_type;
-      delete fallbackData.target_class_ids;
-      delete fallbackData.target_student_ids;
-
-      const metaTag = serializeTargetMeta(targetType, classIdsArray, targetStudentIds);
-      fallbackData.notice = notice ? `${notice.trim()}\n${metaTag}` : metaTag;
-
-      const fallbackRes = await db
+      let { data: inserted, error: insertErr } = await db
         .from('clinic_schedules')
-        .insert([fallbackData])
+        .insert([scheduleData])
         .select('*')
         .single();
-      inserted = fallbackRes.data;
-      insertErr = fallbackRes.error;
-    }
 
-    if (insertErr) {
-      return NextResponse.json({ error: insertErr.message }, { status: 500 });
-    }
+      if (
+        insertErr &&
+        (insertErr.message?.includes('target_type') ||
+          insertErr.message?.includes('target_class_ids') ||
+          insertErr.message?.includes('target_student_ids') ||
+          insertErr.code === '42703')
+      ) {
+        const fallbackData = { ...scheduleData };
+        delete fallbackData.target_type;
+        delete fallbackData.target_class_ids;
+        delete fallbackData.target_student_ids;
 
-    // 반환 객체 정규화 (notice 메타태그 분리 및 대상 복원)
-    inserted = normalizeClinicSchedule(inserted);
+        const metaTag = serializeTargetMeta(targetType, classIdsArray, targetStudentIds);
+        fallbackData.notice = notice ? `${notice.trim()}\n${metaTag}` : metaTag;
+
+        const fallbackRes = await db
+          .from('clinic_schedules')
+          .insert([fallbackData])
+          .select('*')
+          .single();
+        inserted = fallbackRes.data;
+        insertErr = fallbackRes.error;
+      }
+
+      if (insertErr) {
+        return NextResponse.json({ error: insertErr.message }, { status: 500 });
+      }
+
+      insertedSchedules.push(normalizeClinicSchedule(inserted));
+    }
 
     // 푸시 알림 전송 옵션이 켜진 경우
     if (sendPush) {
@@ -405,7 +431,6 @@ export async function POST(req) {
         } else if (targetType === 'STUDENTS' && Array.isArray(targetStudentIds) && targetStudentIds.length > 0) {
           targetIdsToSend = targetStudentIds;
         } else if (targetType === 'TEACHER_STUDENTS') {
-          // 내 담당 학생 (users.teacher_id = user.id) + 내 반 학생들
           const { data: directStudents } = await db
             .from('users')
             .select('id')
@@ -430,7 +455,6 @@ export async function POST(req) {
 
           targetIdsToSend = [...new Set([...directIds, ...classStudentIds])];
         } else {
-          // ALL
           const { data: allSt } = await db
             .from('users')
             .select('id')
@@ -439,9 +463,19 @@ export async function POST(req) {
         }
 
         if (targetIdsToSend.length > 0) {
+          const isWeeklyPush = insertedSchedules.length > 1;
+          const sortedDates = insertedSchedules.map((s) => s.date).sort();
+          const rangeLabel = isWeeklyPush
+            ? `${formatDateWithDayKo(sortedDates[0])} ~ ${formatDateWithDayKo(sortedDates[sortedDates.length - 1])}`
+            : `${formatDateWithDayKo(sortedDates[0])}`;
+
           sendPushToUsers(req, targetIdsToSend, {
-            title: `[품수학] ⏰ ${date} 클리닉 시간 선택 오픈!`,
-            message: `${date} (${startTime}~${endTime}) 클리닉 일정이 열렸습니다. 원하는 시간을 선택하세요!`,
+            title: isWeeklyPush
+              ? `[품수학] ⏰ 주간 클리닉 신청 오픈! (${rangeLabel})`
+              : `[품수학] ⏰ ${sortedDates[0]} 클리닉 시간 선택 오픈!`,
+            message: isWeeklyPush
+              ? `${rangeLabel} 클리닉이 열렸습니다. 주 2시간 이상 원하는 요일·시간을 선택해 주세요!`
+              : `${sortedDates[0]} (${targetDays[0].startTime}~${targetDays[0].endTime}) 클리닉 일정이 열렸습니다. 원하는 시간을 선택하세요!`,
             url: '/student/dashboard',
           }).catch((e) => console.warn('clinic open push warn:', e));
         }
@@ -450,7 +484,11 @@ export async function POST(req) {
       }
     }
 
-    return NextResponse.json({ schedule: inserted });
+    return NextResponse.json({
+      schedule: insertedSchedules[0],
+      schedules: insertedSchedules,
+      createdCount: insertedSchedules.length,
+    });
   } catch (err) {
     console.error('clinic schedules POST error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });

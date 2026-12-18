@@ -34,7 +34,7 @@ export async function PATCH(req, { params }) {
 
   const body = await req.json();
   const updates = {};
-  if (body.role && ['TEACHER', 'HEAD_TEACHER', 'ADMIN'].includes(body.role)) {
+  if (body.role && ['TEACHER', 'HEAD_TEACHER', 'ASSISTANT', 'ADMIN'].includes(body.role)) {
     updates.role = body.role;
   }
   if (body.name && typeof body.name === 'string') {

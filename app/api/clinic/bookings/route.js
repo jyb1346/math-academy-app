@@ -7,10 +7,14 @@ import {
   minutesToTime,
   blocksToRanges,
   formatRangesSummary,
+  formatDurationLabel,
   checkMultipleRangesCapacity,
+  getWeekRange,
+  getNowKSTDateAndTime,
+  MIN_WEEKLY_CLINIC_MINUTES,
 } from '@/lib/clinicUtils';
 
-// POST /api/clinic/bookings — 클리닉 시간 예약 신청 (다중 분리 구간 일괄 지원)
+// POST /api/clinic/bookings — 클리닉 시간 예약 신청 (다중 분리 구간 + 주간 다중 요일 일괄 신청 지원)
 export async function POST(req) {
   const { user, error } = requireSession(req);
   if (error) return error;
@@ -18,6 +22,8 @@ export async function POST(req) {
   try {
     const body = await req.json();
     const {
+      mode = 'SINGLE', // 'SINGLE' | 'WEEKLY'
+      weeklySelections = [], // WEEKLY 모드: [{ scheduleId, selectedBlocks }, ...]
       scheduleId,
       studentId,
       ranges: inputRanges,
@@ -28,13 +34,165 @@ export async function POST(req) {
       memo = '',
     } = body;
 
+    const db = getSupabaseAdmin(req);
+    const isStudent = user.role === 'STUDENT';
+    const isAssistant = user.role === 'ASSISTANT';
+    const targetStudentId = isStudent ? user.id : studentId || user.id;
+    const { todayStr } = getNowKSTDateAndTime();
+
+    // =========================================================================
+    // 📅 주간 다중 요일 일괄 신청 모드 (학생이 월~일 중 여러 요일에 걸쳐 주 2시간 이상 신청)
+    // =========================================================================
+    if (mode === 'WEEKLY' && Array.isArray(weeklySelections)) {
+      const nonEmpty = weeklySelections.filter(
+        (item) => item && item.scheduleId && Array.isArray(item.selectedBlocks) && item.selectedBlocks.length > 0
+      );
+      if (nonEmpty.length === 0) {
+        return NextResponse.json({ error: '예약할 시간 블록을 선택해 주세요.' }, { status: 400 });
+      }
+
+      const schedIds = nonEmpty.map((s) => s.scheduleId);
+      const { data: schedRows, error: schedErr } = await db
+        .from('clinic_schedules')
+        .select('*')
+        .in('id', schedIds);
+
+      if (schedErr || !schedRows || schedRows.length === 0) {
+        return NextResponse.json({ error: '선택한 클리닉 일정을 찾을 수 없습니다.' }, { status: 404 });
+      }
+
+      const schedMap = new Map(schedRows.map((s) => [s.id, s]));
+      const firstDate = schedRows[0].date;
+      const { weekStart, weekEnd } = getWeekRange(firstDate);
+
+      // 같은 주(월~일)에 이미 예약된 다른 요일 일정 시간 합산
+      const { data: weekSchedules } = await db
+        .from('clinic_schedules')
+        .select('id, date')
+        .gte('date', weekStart)
+        .lte('date', weekEnd);
+      const weekScheduleIds = (weekSchedules || []).map((s) => s.id);
+
+      let existingWeekBookings = [];
+      if (weekScheduleIds.length > 0) {
+        const { data: wb } = await db
+          .from('clinic_bookings')
+          .select('*')
+          .in('schedule_id', weekScheduleIds);
+        existingWeekBookings = wb || [];
+      }
+
+      // 기존 예약 중 이번 요청에 포함되지 않은 요일의 학생 예약 분 계산
+      const requestedIdSet = new Set(schedIds);
+      const alreadyBookedOtherDaysMins = existingWeekBookings
+        .filter(
+          (b) =>
+            b.student_id === targetStudentId &&
+            b.status !== 'CANCELLED' &&
+            !requestedIdSet.has(b.schedule_id)
+        )
+        .reduce((acc, b) => acc + Math.max(0, timeToMinutes(b.end_time) - timeToMinutes(b.start_time)), 0);
+
+      let newSelectedMins = 0;
+      const preparedInserts = [];
+
+      for (const item of nonEmpty) {
+        const sched = schedMap.get(item.scheduleId);
+        if (!sched) continue;
+        if (isStudent && !sched.is_active) {
+          return NextResponse.json({ error: `${sched.date} 일정은 마감되었습니다.` }, { status: 400 });
+        }
+        if (isAssistant && sched.date !== todayStr) {
+          return NextResponse.json({ error: '조교는 오늘 날짜의 클리닉만 등록/수정할 수 있습니다.' }, { status: 403 });
+        }
+
+        const schedBookings = existingWeekBookings.filter((b) => b.schedule_id === sched.id);
+        const alreadyBookedThisDay = schedBookings.some(
+          (b) => b.student_id === targetStudentId && b.status !== 'CANCELLED'
+        );
+        if (isStudent && alreadyBookedThisDay) {
+          return NextResponse.json(
+            {
+              error: `${sched.date}에 이미 예약된 내역이 있습니다. 기존 예약 변경은 [시간 변경 요청]을 이용해 주세요.`,
+            },
+            { status: 400 }
+          );
+        }
+
+        const ranges = blocksToRanges(item.selectedBlocks);
+        const schedStartMins = timeToMinutes(sched.start_time);
+        const schedEndMins = timeToMinutes(sched.end_time);
+
+        for (const r of ranges) {
+          if (r.startMins < schedStartMins || r.endMins > schedEndMins) {
+            return NextResponse.json(
+              { error: `${sched.date} 운영 시간(${sched.start_time}~${sched.end_time}) 내에서만 선택 가능합니다.` },
+              { status: 400 }
+            );
+          }
+          newSelectedMins += r.durationMinutes;
+        }
+
+        if (sched.max_capacity && sched.max_capacity > 0) {
+          const cap = checkMultipleRangesCapacity(ranges, schedBookings, sched.max_capacity, targetStudentId);
+          if (cap.isFull) {
+            return NextResponse.json(
+              { error: `${sched.date} 선택한 시간대 중 일부가 정원(${sched.max_capacity}명) 마감되었습니다.` },
+              { status: 400 }
+            );
+          }
+        }
+
+        ranges.forEach((r) => {
+          preparedInserts.push({
+            schedule_id: sched.id,
+            student_id: targetStudentId,
+            start_time: r.startTime,
+            end_time: r.endTime,
+            status: 'BOOKED',
+            subject: subject ? subject.trim() : null,
+            memo: memo ? memo.trim() : null,
+          });
+        });
+      }
+
+      const totalWeeklyMins = alreadyBookedOtherDaysMins + newSelectedMins;
+      if (isStudent && totalWeeklyMins < MIN_WEEKLY_CLINIC_MINUTES) {
+        return NextResponse.json(
+          {
+            error: `클리닉은 주 2시간 이상 신청해야 합니다. (현재 주간 합계: ${formatDurationLabel(totalWeeklyMins)})`,
+          },
+          { status: 400 }
+        );
+      }
+
+      // 기존 예약 삭제 (비학생 대리 등록 시) 후 신규 일괄 삽입
+      if (!isStudent) {
+        await db
+          .from('clinic_bookings')
+          .delete()
+          .in('schedule_id', schedIds)
+          .eq('student_id', targetStudentId);
+      }
+
+      const { data: insertedList, error: insertErr } = await db
+        .from('clinic_bookings')
+        .insert(preparedInserts)
+        .select('*');
+
+      if (insertErr) {
+        return NextResponse.json({ error: insertErr.message }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        bookings: insertedList || [],
+        totalWeeklyMinutes: totalWeeklyMins,
+      });
+    }
+
     if (!scheduleId) {
       return NextResponse.json({ error: '필수 예약 정보(일정 ID)가 누락되었습니다.' }, { status: 400 });
     }
-
-    const db = getSupabaseAdmin(req);
-    const isStudent = user.role === 'STUDENT';
-    const targetStudentId = isStudent ? user.id : studentId || user.id;
 
     // 1. 해당 클리닉 일정 조회
     const { data: schedule, error: schedErr } = await db
@@ -49,6 +207,10 @@ export async function POST(req) {
 
     if (isStudent && !schedule.is_active) {
       return NextResponse.json({ error: '현재 마감되었거나 비활성화된 클리닉 일정입니다.' }, { status: 400 });
+    }
+
+    if (isAssistant && schedule.date !== todayStr) {
+      return NextResponse.json({ error: '조교는 오늘 날짜의 클리닉만 등록/수정할 수 있습니다.' }, { status: 403 });
     }
 
     // 2. 예약 구간(ranges) 정규화
@@ -137,6 +299,38 @@ export async function POST(req) {
         },
         { status: 400 }
       );
+    }
+
+    // [규칙] 학생 신청 시 해당 주(월~일) 누적 클리닉 시간 2시간(120분) 이상 필수 검증
+    if (isStudent) {
+      const { weekStart, weekEnd } = getWeekRange(schedule.date);
+      const { data: weekScheds } = await db
+        .from('clinic_schedules')
+        .select('id')
+        .gte('date', weekStart)
+        .lte('date', weekEnd);
+      const otherSchedIds = (weekScheds || []).map((s) => s.id).filter((id) => id !== scheduleId);
+      let otherDaysMins = 0;
+      if (otherSchedIds.length > 0) {
+        const { data: otherBookings } = await db
+          .from('clinic_bookings')
+          .select('start_time, end_time, status')
+          .in('schedule_id', otherSchedIds)
+          .eq('student_id', targetStudentId);
+        otherDaysMins = (otherBookings || [])
+          .filter((b) => b.status !== 'CANCELLED')
+          .reduce((acc, b) => acc + Math.max(0, timeToMinutes(b.end_time) - timeToMinutes(b.start_time)), 0);
+      }
+      const thisDayMins = targetRanges.reduce((acc, r) => acc + (r.durationMinutes || 0), 0);
+      const totalWeeklyMins = otherDaysMins + thisDayMins;
+      if (totalWeeklyMins < MIN_WEEKLY_CLINIC_MINUTES) {
+        return NextResponse.json(
+          {
+            error: `클리닉은 주 2시간 이상 신청해야 합니다. (현재 주간 합계: ${formatDurationLabel(totalWeeklyMins)})`,
+          },
+          { status: 400 }
+        );
+      }
     }
 
     // 다중 구간 전체 정원 체크

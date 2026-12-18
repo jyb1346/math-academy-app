@@ -11,6 +11,9 @@ import {
   formatRangesButtonLabel,
   checkMultipleRangesCapacity,
   isClinicScheduleActiveAndUpcoming,
+  getWeekRange,
+  formatDateWithDayKo,
+  MIN_WEEKLY_CLINIC_MINUTES,
 } from '@/lib/clinicUtils';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 
@@ -18,14 +21,34 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
   const [schedules, setSchedules] = useState([]);
   const [selectedScheduleId, setSelectedScheduleId] = useState(null);
 
-  // 선택된 30분 블록들의 시작 시간 목록 (예: ['13:00', '13:30', '16:00', '16:30', '17:00'])
-  const [selectedBlocks, setSelectedBlocks] = useState([]);
-  const [subject, setSubject] = useState('');
+  // 선택된 30분 블록들의 시작 시간 목록 (요일별 일괄 선택 저장: { [scheduleId]: ['17:00', '17:30'] })
+  const [draftBlocksBySchedule, setDraftBlocksBySchedule] = useState({});
   const [rescheduleReason, setRescheduleReason] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [cancellingRequest, setCancellingRequest] = useState(false);
+
+  const buildInitialDrafts = (list) => {
+    const map = {};
+    (list || []).forEach((sched) => {
+      const myBookings = sched.myBookings || (sched.myBooking ? [sched.myBooking] : []);
+      if (myBookings.length > 0) {
+        const blocks = [];
+        myBookings.forEach((b) => {
+          const startM = timeToMinutes(b.start_time);
+          const endM = timeToMinutes(b.end_time);
+          for (let m = startM; m < endM; m += 30) {
+            blocks.push(minutesToTime(m));
+          }
+        });
+        map[sched.id] = [...new Set(blocks)];
+      } else {
+        map[sched.id] = [];
+      }
+    });
+    return map;
+  };
 
   // 클리닉 일정 조회
   const fetchSchedules = async (showLoading = false) => {
@@ -40,6 +63,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
         .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
       setSchedules(activeList);
       setClientCache('clinic_schedules_student', activeList);
+      setDraftBlocksBySchedule(buildInitialDrafts(activeList));
 
       if (activeList.length > 0) {
         let initial = null;
@@ -47,14 +71,13 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
           initial = activeList.find((s) => s.id === initialScheduleId);
         }
         if (!initial) {
-          // 기존 신청 내역이 있는 일정을 우선 선택 (수정/확인이 수월하도록), 없으면 첫 번째 일정
           const booked = activeList.find(
             (s) => (s.myBookings && s.myBookings.length > 0) || s.myBooking
           );
           initial = booked || activeList[0];
         }
         setSelectedScheduleId(initial.id);
-        applyScheduleSelection(initial);
+        setRescheduleReason('');
       }
     } catch (err) {
       console.error('fetchSchedules error:', err);
@@ -63,39 +86,14 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     }
   };
 
-  const applyScheduleSelection = (sched) => {
-    const myBookings = sched.myBookings || (sched.myBooking ? [sched.myBooking] : []);
-    if (myBookings.length > 0) {
-      // 기존 예약이 있으면 해당 시간대 블록들 모두 채우기
-      const blocks = [];
-      let initialSubject = '';
-      myBookings.forEach((b) => {
-        const startM = timeToMinutes(b.start_time);
-        const endM = timeToMinutes(b.end_time);
-        for (let m = startM; m < endM; m += 30) {
-          blocks.push(minutesToTime(m));
-        }
-        if (b.subject && !initialSubject) initialSubject = b.subject;
-      });
-      setSelectedBlocks([...new Set(blocks)]);
-      setSubject(initialSubject);
-      setRescheduleReason('');
-    } else {
-      // 기존 예약이 없으면 기본 선택 블록 없음 (학생이 원하는 시간을 직접 터치하도록 빈 배열)
-      setSelectedBlocks([]);
-      setSubject('');
-      setRescheduleReason('');
-    }
-  };
-
   useEffect(() => {
-    // ⚡ 캐시가 있다면 모달을 열자마자 0초 만에 유효한 일정만 표시!
     const cachedRaw = getClientCache('clinic_schedules_student');
     const cached = Array.isArray(cachedRaw)
       ? cachedRaw.filter((s) => isClinicScheduleActiveAndUpcoming(s))
       : [];
     if (cached.length > 0) {
       setSchedules(cached);
+      setDraftBlocksBySchedule(buildInitialDrafts(cached));
       let targetSched = null;
       if (initialScheduleId) {
         targetSched = cached.find((s) => s.id === initialScheduleId);
@@ -107,9 +105,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
         targetSched = booked || cached[0];
       }
       setSelectedScheduleId(targetSched.id);
-      applyScheduleSelection(targetSched);
       setLoading(false);
-      // 백그라운드 최신 동기화
       fetchSchedules(false);
     } else {
       fetchSchedules(true);
@@ -120,6 +116,79 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
   const currentSchedule = useMemo(() => {
     return schedules.find((s) => s.id === selectedScheduleId) || schedules[0] || null;
   }, [schedules, selectedScheduleId]);
+
+  const selectedBlocks = useMemo(() => {
+    if (!currentSchedule) return [];
+    return draftBlocksBySchedule[currentSchedule.id] || [];
+  }, [draftBlocksBySchedule, currentSchedule]);
+
+  const setSelectedBlocks = (updater) => {
+    if (!currentSchedule) return;
+    setDraftBlocksBySchedule((prev) => {
+      const cur = prev[currentSchedule.id] || [];
+      const next = typeof updater === 'function' ? updater(cur) : updater;
+      return { ...prev, [currentSchedule.id]: next };
+    });
+  };
+
+  // 주간(월~일) 단위 그룹화
+  const weekGroups = useMemo(() => {
+    const map = new Map();
+    schedules.forEach((s) => {
+      const { weekStart, weekEnd } = getWeekRange(s.date);
+      if (!map.has(weekStart)) {
+        map.set(weekStart, { weekStart, weekEnd, schedules: [] });
+      }
+      map.get(weekStart).schedules.push(s);
+    });
+    return Array.from(map.values()).sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+  }, [schedules]);
+
+  const currentWeekGroup = useMemo(() => {
+    if (!currentSchedule) return weekGroups[0] || null;
+    const { weekStart } = getWeekRange(currentSchedule.date);
+    return weekGroups.find((g) => g.weekStart === weekStart) || weekGroups[0] || null;
+  }, [weekGroups, currentSchedule]);
+
+  // 이번 주 전체 누적 신청 시간 계산 (기존 예약 요일 + 새로 선택한 요일들)
+  const weeklySummary = useMemo(() => {
+    if (!currentWeekGroup) {
+      return { totalMinutes: 0, newSelections: [], remainingNeeded: MIN_WEEKLY_CLINIC_MINUTES, meetsMinimum: false };
+    }
+    let totalMinutes = 0;
+    const newSelections = [];
+
+    currentWeekGroup.schedules.forEach((s) => {
+      const existing = s.myBookings || (s.myBooking ? [s.myBooking] : []);
+      const draft = draftBlocksBySchedule[s.id] || [];
+      if (existing.length > 0) {
+        const mins = existing.reduce(
+          (acc, b) => acc + Math.max(0, timeToMinutes(b.end_time) - timeToMinutes(b.start_time)),
+          0
+        );
+        totalMinutes += mins;
+      } else if (draft.length > 0) {
+        const dayRanges = blocksToRanges(draft);
+        const mins = dayRanges.reduce((acc, r) => acc + (r.durationMinutes || 0), 0);
+        totalMinutes += mins;
+        newSelections.push({
+          schedule: s,
+          scheduleId: s.id,
+          selectedBlocks: draft,
+          ranges: dayRanges,
+          minutes: mins,
+        });
+      }
+    });
+
+    const remainingNeeded = Math.max(0, MIN_WEEKLY_CLINIC_MINUTES - totalMinutes);
+    return {
+      totalMinutes,
+      newSelections,
+      remainingNeeded,
+      meetsMinimum: totalMinutes >= MIN_WEEKLY_CLINIC_MINUTES,
+    };
+  }, [currentWeekGroup, draftBlocksBySchedule]);
 
   // 기존 내 예약 목록
   const myExistingBookings = useMemo(() => {
@@ -193,10 +262,10 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     );
   }, [currentSchedule, ranges, user.id]);
 
-  // 일정 변경 시
+  // 일정 변경 시 (요일 전환 시 다른 요일에 선택한 블록은 그대로 유지!)
   const handleSelectSchedule = (sched) => {
     setSelectedScheduleId(sched.id);
-    applyScheduleSelection(sched);
+    setRescheduleReason('');
   };
 
   // 30분 블록 토글 클릭 핸들러
@@ -219,21 +288,21 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
 
   // 예약 신청 또는 시간 변경 승인 요청 핸들러
   const handleBookOrReschedule = async () => {
-    if (!currentSchedule || ranges.length === 0 || totalMinutes <= 0) {
-      return alert('원하시는 시간 블록을 1개 이상 선택해 주세요.');
-    }
+    if (!currentSchedule) return;
 
-    if (capacityCheck.isFull) {
-      return alert('선택하신 시간대 중 일부가 이미 정원 마감되었습니다. 다른 블록을 선택해 주세요.');
-    }
-
-    // 1. 시간 변경 모드인 경우 (선생님 승인 요청)
+    // 1. 시간 변경 모드인 경우 (기존 예약이 있는 날의 시간 변경 요청)
     if (isRescheduleMode) {
+      if (ranges.length === 0 || totalMinutes <= 0) {
+        return alert('변경할 시간 블록을 1개 이상 선택해 주세요.');
+      }
+      if (capacityCheck.isFull) {
+        return alert('선택하신 시간대 중 일부가 이미 정원 마감되었습니다. 다른 블록을 선택해 주세요.');
+      }
       if (!rescheduleReason || !rescheduleReason.trim()) {
         return alert('시간 변경 사유를 반드시 입력해 주세요.\n(선생님께서 사유를 확인 후 승인해 주십니다)');
       }
 
-      if (!confirm(`[${currentSchedule.date}]\n새로운 시간대(${summaryText})로 시간 변경 승인을 요청하시겠습니까?\n\n사유: ${rescheduleReason.trim()}`)) {
+      if (!confirm(`[${formatDateWithDayKo(currentSchedule.date)}]\n새로운 시간대(${summaryText})로 시간 변경 승인을 요청하시겠습니까?\n\n사유: ${rescheduleReason.trim()}`)) {
         return;
       }
 
@@ -246,7 +315,6 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
             scheduleId: currentSchedule.id,
             ranges,
             selectedBlocks,
-            subject: subject.trim(),
             reason: rescheduleReason.trim(),
           }),
         });
@@ -266,24 +334,37 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
       return;
     }
 
-    // 2. 최초 신규 예약인 경우
+    // 2. 주간 신규 일괄 예약 (월~일 중 선택한 모든 신규 요일 한 번에 저장 + 주 2시간 필수 검증)
+    if (weeklySummary.newSelections.length === 0) {
+      return alert('원하시는 요일과 시간 블록을 선택해 주세요.');
+    }
+    if (!weeklySummary.meetsMinimum) {
+      return alert(
+        `클리닉은 주 2시간 이상 신청해야 합니다.\n현재 선택: ${formatDurationLabel(weeklySummary.totalMinutes)} (${formatDurationLabel(weeklySummary.remainingNeeded)} 더 선택해 주세요)`
+      );
+    }
+
     try {
       setSubmitting(true);
       const res = await fetch('/api/clinic/bookings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          scheduleId: currentSchedule.id,
-          ranges,
-          selectedBlocks,
-          subject: subject.trim(),
+          mode: 'WEEKLY',
+          weeklySelections: weeklySummary.newSelections.map((item) => ({
+            scheduleId: item.scheduleId,
+            selectedBlocks: item.selectedBlocks,
+          })),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '예약 신청 실패');
 
-      alert(`🎉 [${currentSchedule.date} ${summaryText}] 클리닉 예약이 완료되었습니다!`);
+      const summaryLines = weeklySummary.newSelections
+        .map((item) => `• ${formatDateWithDayKo(item.schedule.date)}: ${formatRangesSummary(item.ranges)}`)
+        .join('\n');
+      alert(`🎉 주간 클리닉 신청이 완료되었습니다! (주 총 ${formatDurationLabel(weeklySummary.totalMinutes)})\n\n${summaryLines}`);
       await fetchSchedules();
       if (onBookingUpdated) onBookingUpdated();
     } catch (err) {
@@ -360,24 +441,93 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
             </div>
           ) : (
             <>
-              {/* 날짜 선택 탭 */}
-              {schedules.length > 1 && (
+              {/* 주차 선택 (2주 이상 열려있을 때) */}
+              {weekGroups.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                  {weekGroups.map((wg) => {
+                    const isActiveWeek = currentWeekGroup?.weekStart === wg.weekStart;
+                    return (
+                      <button
+                        key={wg.weekStart}
+                        type="button"
+                        onClick={() => handleSelectSchedule(wg.schedules[0])}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-black whitespace-nowrap transition cursor-pointer ${
+                          isActiveWeek
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        📆 {formatDateWithDayKo(wg.weekStart)} ~ {formatDateWithDayKo(wg.weekEnd)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 주간 최소 2시간 필수 진행 현황 바 */}
+              {currentWeekGroup && (
+                <div
+                  className={`p-3.5 rounded-2xl border space-y-2 ${
+                    weeklySummary.meetsMinimum
+                      ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
+                      : 'bg-amber-50/90 border-amber-300 text-amber-950'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs font-black">
+                    <span>
+                      {weeklySummary.meetsMinimum
+                        ? `✅ 이번 주 클리닉 2시간 기준 충족 (총 ${formatDurationLabel(weeklySummary.totalMinutes)})`
+                        : `⚠️ 주 2시간 이상 필수 신청 (현재 ${formatDurationLabel(weeklySummary.totalMinutes)} / ${formatDurationLabel(weeklySummary.remainingNeeded)} 더 필요)`}
+                    </span>
+                    <span className="text-[11px] font-extrabold tabular-nums">
+                      {weeklySummary.totalMinutes} / {MIN_WEEKLY_CLINIC_MINUTES}분
+                    </span>
+                  </div>
+                  <div className="w-full h-2 bg-white/80 rounded-full overflow-hidden border border-black/5">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        weeklySummary.meetsMinimum ? 'bg-emerald-600' : 'bg-amber-500'
+                      }`}
+                      style={{
+                        width: `${Math.min(100, Math.round((weeklySummary.totalMinutes / MIN_WEEKLY_CLINIC_MINUTES) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  {weeklySummary.newSelections.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {weeklySummary.newSelections.map((item) => (
+                        <span
+                          key={item.scheduleId}
+                          className="text-[11px] font-extrabold bg-white/90 text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded-lg"
+                        >
+                          {formatDateWithDayKo(item.schedule.date)}: {formatDurationLabel(item.minutes)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 요일별 날짜 선택 탭 (월~일) */}
+              {currentWeekGroup && currentWeekGroup.schedules.length > 1 && (
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                  {schedules.map((s) => {
+                  {currentWeekGroup.schedules.map((s) => {
                     const hasMyBooking = (s.myBookings && s.myBookings.length > 0) || !!s.myBooking;
                     const isPending = !!s.pendingReschedule;
+                    const draftCount = (draftBlocksBySchedule[s.id] || []).length;
                     return (
                       <button
                         key={s.id}
+                        type="button"
                         onClick={() => handleSelectSchedule(s)}
-                        className={`px-3 py-2 rounded-xl text-xs font-black whitespace-nowrap transition flex items-center gap-1.5 ${
+                        className={`px-3 py-2 rounded-xl text-xs font-black whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
                           selectedScheduleId === s.id
                             ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20 ring-2 ring-indigo-400'
                             : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
                         }`}
                       >
                         <span>📅</span>
-                        <span>{s.date} ({s.title})</span>
+                        <span>{formatDateWithDayKo(s.date)}</span>
                         {isPending ? (
                           <span className="text-[10px] bg-amber-400 text-slate-950 font-black px-1.5 py-0.2 rounded animate-pulse">
                             ⏳ 변경대기
@@ -386,9 +536,13 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                           <span className="text-[10px] bg-emerald-400 text-slate-950 font-black px-1.5 py-0.2 rounded shadow-2xs">
                             ✅ 예약됨
                           </span>
+                        ) : draftCount > 0 ? (
+                          <span className="text-[10px] bg-sky-300 text-slate-950 font-black px-1.5 py-0.2 rounded shadow-2xs">
+                            +{formatDurationLabel(draftCount * 30)}
+                          </span>
                         ) : (
-                          <span className="text-[10px] bg-amber-300 text-slate-950 font-black px-1.5 py-0.2 rounded shadow-2xs">
-                            🚨 미신청
+                          <span className="text-[10px] bg-white/80 text-slate-500 font-bold px-1.5 py-0.2 rounded">
+                            미선택
                           </span>
                         )}
                       </button>
@@ -663,28 +817,19 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                     </div>
                   )}
 
-                  {/* 질문할 교재 / 학습 내용 (선택사항) */}
-                  <div className="space-y-1">
-                    <label className="text-xs font-black text-slate-700 flex items-center justify-between">
-                      <span>📖 질문할 내용 또는 공부할 교재 (선택)</span>
-                      <span className="text-[10.5px] text-slate-400 font-normal">선생님이 미리 준비할 수 있습니다</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      placeholder="예: 쎈 수1 삼각함수 오답 질문, 마플 시너지, 기출 풀이 등"
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-indigo-500 focus:bg-white"
-                    />
-                  </div>
-
                   {/* 예약 신청 / 시간 변경 버튼 */}
                   <div className="pt-1">
                     <button
                       type="button"
-                      disabled={capacityCheck.isFull || submitting || totalMinutes <= 0 || (isRescheduleMode && !rescheduleReason.trim())}
+                      disabled={
+                        capacityCheck.isFull ||
+                        submitting ||
+                        (isRescheduleMode
+                          ? totalMinutes <= 0 || !rescheduleReason.trim()
+                          : weeklySummary.newSelections.length === 0 || !weeklySummary.meetsMinimum)
+                      }
                       onClick={handleBookOrReschedule}
-                      className={`w-full text-white font-black py-3 rounded-2xl shadow-md transition text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95 ${
+                      className={`w-full text-white font-black py-3 rounded-2xl shadow-md transition text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95 cursor-pointer ${
                         isRescheduleMode
                           ? 'bg-gradient-to-r from-amber-600 to-indigo-600 hover:from-amber-700 hover:to-indigo-700 shadow-amber-600/20'
                           : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-indigo-600/20'
@@ -692,11 +837,15 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                     >
                       {submitting
                         ? '처리 중...'
-                        : totalMinutes <= 0
-                        ? '원하는 시간 블록을 터치해 주세요'
                         : isRescheduleMode
-                        ? `📩 ${formatRangesButtonLabel(ranges, 'RESCHEDULE_REQUEST')}`
-                        : `✨ ${formatRangesButtonLabel(ranges, 'BOOK')}`}
+                        ? totalMinutes <= 0
+                          ? '변경할 시간 블록을 터치해 주세요'
+                          : `📩 ${formatRangesButtonLabel(ranges, 'RESCHEDULE_REQUEST')}`
+                        : weeklySummary.newSelections.length === 0
+                        ? '요일별로 원하는 시간 블록을 선택해 주세요 (주 2시간 이상)'
+                        : !weeklySummary.meetsMinimum
+                        ? `🚫 주 2시간 이상 선택해야 신청 가능 (${formatDurationLabel(weeklySummary.remainingNeeded)} 더 선택)`
+                        : `✨ 이번 주 클리닉 신청 완료 (총 ${formatDurationLabel(weeklySummary.totalMinutes)})`}
                     </button>
                   </div>
 

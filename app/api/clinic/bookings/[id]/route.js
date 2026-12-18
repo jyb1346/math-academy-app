@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { getNowKSTDateAndTime, parseBookingMeta, mergeBookingMeta } from '@/lib/clinicUtils';
 
-// PATCH /api/clinic/bookings/[id] — 클리닉 예약 상태 변경(출석/결석/취소) 또는 정보 수정 (교사/관리자 전용)
+// PATCH /api/clinic/bookings/[id] — 클리닉 예약 상태 변경(출석/결석/취소), 시간 수정, 조교 인계 메모 저장
 export async function PATCH(req, { params }) {
-  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN', 'ASSISTANT']);
   if (error) return error;
 
   try {
@@ -21,6 +22,22 @@ export async function PATCH(req, { params }) {
 
     if (fetchErr || !booking) {
       return NextResponse.json({ error: '존재하지 않는 예약입니다.' }, { status: 404 });
+    }
+
+    // 조교 권한: 오늘 날짜(KST) 일정의 예약만 수정 가능
+    if (user.role === 'ASSISTANT') {
+      const { todayStr } = getNowKSTDateAndTime();
+      const { data: sched } = await db
+        .from('clinic_schedules')
+        .select('date')
+        .eq('id', booking.schedule_id)
+        .maybeSingle();
+      if (!sched || sched.date !== todayStr) {
+        return NextResponse.json(
+          { error: '조교는 오늘 날짜의 클리닉 예약만 관리할 수 있습니다.' },
+          { status: 403 }
+        );
+      }
     }
 
     const updateData = {};
@@ -44,7 +61,16 @@ export async function PATCH(req, { params }) {
     if (body.startTime !== undefined) updateData.start_time = body.startTime;
     if (body.endTime !== undefined) updateData.end_time = body.endTime;
     if (body.subject !== undefined) updateData.subject = body.subject ? body.subject.trim() : null;
-    if (body.memo !== undefined) updateData.memo = body.memo ? body.memo.trim() : null;
+    if (body.assistant_memo !== undefined) {
+      const cleanNote = String(body.assistant_memo || '').trim();
+      updateData.memo = mergeBookingMeta(booking.memo, {
+        assistant_memo: cleanNote || null,
+        assistant_memo_by: cleanNote ? user.name || '조교' : null,
+        assistant_memo_at: cleanNote ? new Date().toISOString() : null,
+      });
+    } else if (body.memo !== undefined) {
+      updateData.memo = body.memo ? body.memo.trim() : null;
+    }
     updateData.updated_at = new Date().toISOString();
 
     let { data: updated, error: updateErr } = await db
@@ -118,16 +144,18 @@ export async function PATCH(req, { params }) {
       return NextResponse.json({ error: updateErr.message }, { status: 500 });
     }
 
-    if (updated && updated.memo?.startsWith('{')) {
-      try {
-        const m = JSON.parse(updated.memo);
-        if (!updated.attended_at && m.attended_at) updated.attended_at = m.attended_at;
-        if (!updated.departed_at && m.departed_at) updated.departed_at = m.departed_at;
-        if (!updated.paused_at && m.paused_at) updated.paused_at = m.paused_at;
-        if (updated.total_pause_minutes === undefined && m.total_pause_minutes !== undefined) {
-          updated.total_pause_minutes = m.total_pause_minutes;
-        }
-      } catch {}
+    if (updated) {
+      const meta = parseBookingMeta(updated);
+      updated = {
+        ...updated,
+        attended_at: meta.attended_at,
+        departed_at: meta.departed_at,
+        paused_at: meta.paused_at,
+        total_pause_minutes: meta.total_pause_minutes,
+        assistant_memo: meta.assistant_memo,
+        assistant_memo_by: meta.assistant_memo_by,
+        assistant_memo_at: meta.assistant_memo_at,
+      };
     }
 
     return NextResponse.json({ booking: updated });

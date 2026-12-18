@@ -384,6 +384,7 @@ export default function TeacherDashboard() {
           name: editingStudent.name,
           email: editingStudent.email,
           parentPhone: editingStudent.parent_phone,
+          studentPhone: editingStudent.student_phone ?? '',
           teacherId: targetTeacherId,
           schoolName: editingStudent.school_name ?? '',
           gradeCode: editingStudent.grade_code || 'H1',
@@ -2654,15 +2655,27 @@ export default function TeacherDashboard() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">📱 학부모 연락처 (알림톡 수신용)</label>
-                <input
-                  type="tel"
-                  placeholder="010-1234-5678"
-                  value={editingStudent.parent_phone || ''}
-                  onChange={(e) => setEditingStudent({ ...editingStudent, parent_phone: e.target.value })}
-                  className="w-full p-3 bg-amber-50/50 border border-amber-200 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-amber-400"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">📲 학생 본인 연락처 (클리닉 연락용)</label>
+                  <input
+                    type="tel"
+                    placeholder="010-0000-0000"
+                    value={editingStudent.student_phone || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, student_phone: e.target.value })}
+                    className="w-full p-3 bg-sky-50/50 border border-sky-200 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-sky-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">📱 학부모 연락처 (알림톡 수신용)</label>
+                  <input
+                    type="tel"
+                    placeholder="010-1234-5678"
+                    value={editingStudent.parent_phone || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, parent_phone: e.target.value })}
+                    className="w-full p-3 bg-amber-50/50 border border-amber-200 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-amber-400"
+                  />
+                </div>
               </div>
 
               <div>

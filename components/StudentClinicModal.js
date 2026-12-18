@@ -50,8 +50,8 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     return map;
   };
 
-  // 클리닉 일정 조회
-  const fetchSchedules = async (showLoading = false) => {
+  // 클리닉 일정 조회 (backgroundSync=true일 때는 학생이 이미 누른 draft 선택과 현재 탭을 덮어쓰지 않음!)
+  const fetchSchedules = async (showLoading = false, preserveDrafts = false) => {
     try {
       if (showLoading) setLoading(true);
       const res = await fetch('/api/clinic/schedules');
@@ -63,9 +63,23 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
         .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
       setSchedules(activeList);
       setClientCache('clinic_schedules_student', activeList);
-      setDraftBlocksBySchedule(buildInitialDrafts(activeList));
 
-      if (activeList.length > 0) {
+      const freshDrafts = buildInitialDrafts(activeList);
+      if (preserveDrafts) {
+        setDraftBlocksBySchedule((prev) => {
+          const merged = { ...freshDrafts };
+          Object.keys(prev || {}).forEach((sid) => {
+            if (Array.isArray(prev[sid]) && prev[sid].length > 0) {
+              merged[sid] = prev[sid];
+            }
+          });
+          return merged;
+        });
+      } else {
+        setDraftBlocksBySchedule(freshDrafts);
+      }
+
+      if (activeList.length > 0 && !preserveDrafts) {
         let initial = null;
         if (initialScheduleId) {
           initial = activeList.find((s) => s.id === initialScheduleId);
@@ -78,6 +92,10 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
         }
         setSelectedScheduleId(initial.id);
         setRescheduleReason('');
+      } else if (activeList.length > 0) {
+        setSelectedScheduleId((prev) =>
+          prev && activeList.some((s) => s.id === prev) ? prev : activeList[0].id
+        );
       }
     } catch (err) {
       console.error('fetchSchedules error:', err);
@@ -106,9 +124,10 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
       }
       setSelectedScheduleId(targetSched.id);
       setLoading(false);
-      fetchSchedules(false);
+      // 백그라운드 동기화 시 사용자가 방금 터치한 선택 블록을 절대 초기화하지 않도록 preserveDrafts=true
+      fetchSchedules(false, true);
     } else {
-      fetchSchedules(true);
+      fetchSchedules(true, false);
     }
   }, []);
 
@@ -221,9 +240,12 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
   // 현재 대기 중인 시간 변경 요청
   const pendingReschedule = currentSchedule?.pendingReschedule || null;
 
-  // 30분 단위 블록 목록 및 각 블록별 잔여석/마감 상태
+  // 30분 단위 블록 목록 및 각 블록별 잔여석/마감 상태 (서버 계산 intervals 우선 사용)
   const intervals = useMemo(() => {
     if (!currentSchedule) return [];
+    if (Array.isArray(currentSchedule.intervals) && currentSchedule.intervals.length > 0) {
+      return currentSchedule.intervals;
+    }
     return generateIntervalsWithAvailability(
       currentSchedule.start_time,
       currentSchedule.end_time,
@@ -817,21 +839,17 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                     </div>
                   )}
 
-                  {/* 예약 신청 / 시간 변경 버튼 */}
+                  {/* 예약 신청 / 시간 변경 버튼 (2시간 미만 시에도 클릭하면 안내 팝업이 뜨도록 disabled 최소화) */}
                   <div className="pt-1">
                     <button
                       type="button"
-                      disabled={
-                        capacityCheck.isFull ||
-                        submitting ||
-                        (isRescheduleMode
-                          ? totalMinutes <= 0 || !rescheduleReason.trim()
-                          : weeklySummary.newSelections.length === 0 || !weeklySummary.meetsMinimum)
-                      }
+                      disabled={submitting || capacityCheck.isFull}
                       onClick={handleBookOrReschedule}
                       className={`w-full text-white font-black py-3 rounded-2xl shadow-md transition text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95 cursor-pointer ${
                         isRescheduleMode
                           ? 'bg-gradient-to-r from-amber-600 to-indigo-600 hover:from-amber-700 hover:to-indigo-700 shadow-amber-600/20'
+                          : !weeklySummary.meetsMinimum || weeklySummary.newSelections.length === 0
+                          ? 'bg-slate-400 hover:bg-slate-500 shadow-slate-400/20'
                           : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-indigo-600/20'
                       }`}
                     >
@@ -841,6 +859,8 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                         ? totalMinutes <= 0
                           ? '변경할 시간 블록을 터치해 주세요'
                           : `📩 ${formatRangesButtonLabel(ranges, 'RESCHEDULE_REQUEST')}`
+                        : myExistingBookings.length > 0 && weeklySummary.newSelections.length === 0
+                        ? '✅ 예약 확정 완료 (시간 변경 시 위 블록을 수정하세요)'
                         : weeklySummary.newSelections.length === 0
                         ? '요일별로 원하는 시간 블록을 선택해 주세요 (주 2시간 이상)'
                         : !weeklySummary.meetsMinimum

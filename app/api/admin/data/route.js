@@ -11,7 +11,7 @@ export async function GET(req) {
   const db = getSupabaseAdmin(req);
 
   const [teachersRes, classesRes, studentsRes, csRes, scoreStore] = await Promise.all([
-    db.from('users').select('id, name, email, role, parent_phone, teacher_id, created_at').in('role', ['TEACHER', 'HEAD_TEACHER']),
+    db.from('users').select('id, name, email, role, parent_phone, teacher_id, created_at').in('role', ['TEACHER', 'HEAD_TEACHER', 'ASSISTANT']),
     db.from('classes').select('*'),
     db.from('users').select('id, name, email, role, parent_phone, teacher_id, created_at').eq('role', 'STUDENT'),
     db.from('class_students').select('*'),

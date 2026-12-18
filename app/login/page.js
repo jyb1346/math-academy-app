@@ -44,6 +44,9 @@ export default function LoginPage() {
       if (userData.role === 'HEAD_TEACHER' || userData.role === 'TEACHER') {
         // 원장님(HEAD_TEACHER)과 일반 강사 모두 [내 수업 대시보드]로 우선 이동
         router.push('/teacher/dashboard');
+      } else if (userData.role === 'ASSISTANT') {
+        // 조교 계정은 로그인 즉시 [오늘의 클리닉 관제판]으로 이동
+        router.push('/assistant/clinic');
       } else if (userData.role === 'STUDENT') {
         router.push('/student/dashboard');
       } else {

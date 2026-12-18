@@ -13,6 +13,8 @@ export default function Home() {
         const user = JSON.parse(userData);
         if (user.role === 'TEACHER' || user.role === 'HEAD_TEACHER') {
           router.push('/teacher/dashboard');
+        } else if (user.role === 'ASSISTANT') {
+          router.push('/assistant/clinic');
         } else if (user.role === 'STUDENT') {
           router.push('/student/dashboard');
         }

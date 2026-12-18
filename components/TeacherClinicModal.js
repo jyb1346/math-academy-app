@@ -11,6 +11,10 @@ import {
   formatRangesSummary,
   checkMultipleRangesCapacity,
   generateTeacherTimetableGrid,
+  getWeekRange,
+  getNowKSTDateAndTime,
+  formatDateWithDayKo,
+  WEEKDAY_LABELS_KO,
 } from '@/lib/clinicUtils';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 
@@ -38,7 +42,21 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
   // 뷰 모드 (타임테이블 뷰 vs 명단 테이블 뷰)
   const [viewMode, setViewMode] = useState('TIMELINE'); // 'TIMELINE' | 'LIST'
 
-  // 신규 일정 생성 폼 상태
+  // 신규 일정 생성 폼 상태 ('WEEKLY' 주간 일괄 개설 | 'SINGLE' 하루 지정 개설)
+  const [createMode, setCreateMode] = useState('WEEKLY');
+  const [weekStartDate, setWeekStartDate] = useState(() => {
+    const { todayStr } = getNowKSTDateAndTime();
+    return getWeekRange(todayStr).weekStart;
+  });
+  const [weeklyDayConfigs, setWeeklyDayConfigs] = useState(() =>
+    WEEKDAY_LABELS_KO.map((label, idx) => ({
+      dayIdx: idx, // 0=월 .. 6=일
+      label,
+      enabled: idx < 5, // 평일(월~금) 기본 ON, 토/일은 필요 시 체크
+      startTime: idx < 5 ? '16:00' : '10:00',
+      endTime: idx < 5 ? '22:00' : '18:00',
+    }))
+  );
   const [newDate, setNewDate] = useState(() => {
     const d = new Date();
     // 다음 토요일 날짜 기본 계산
@@ -359,10 +377,45 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     return { activeList, departedList };
   }, [currentSchedule, liveNow]);
 
-  // 신규 일정 생성 핸들러
+  // 지난주(또는 가장 최근 주) 시간표 그대로 복사
+  const handleCopyPreviousWeek = () => {
+    if (!schedules || schedules.length === 0) {
+      return alert('복사할 기존 클리닉 일정이 없습니다.');
+    }
+    const latestDate = schedules[0]?.date;
+    if (!latestDate) return;
+    const prevWeek = getWeekRange(latestDate);
+    const prevWeekSchedules = schedules.filter((s) => prevWeek.dates.includes(s.date));
+    if (prevWeekSchedules.length === 0) {
+      return alert('복사할 기존 클리닉 일정이 없습니다.');
+    }
+
+    const byDayIdx = {};
+    prevWeekSchedules.forEach((s) => {
+      const idx = prevWeek.dates.indexOf(s.date);
+      if (idx >= 0) byDayIdx[idx] = s;
+    });
+
+    setWeeklyDayConfigs((prev) =>
+      prev.map((cfg) => {
+        const matched = byDayIdx[cfg.dayIdx];
+        if (matched) {
+          return {
+            ...cfg,
+            enabled: true,
+            startTime: matched.start_time || cfg.startTime,
+            endTime: matched.end_time || cfg.endTime,
+          };
+        }
+        return { ...cfg, enabled: false };
+      })
+    );
+    alert(`최근 주(${formatDateWithDayKo(prevWeek.weekStart)}~) 시간표를 불러왔습니다!`);
+  };
+
+  // 신규 일정 생성 핸들러 (주간 일괄 & 하루 지정 모두 지원)
   const handleCreateSchedule = async (e) => {
     e.preventDefault();
-    if (!newDate) return alert('날짜를 선택해 주세요.');
 
     if (targetType === 'CLASS' && targetClassIds.length === 0 && !targetClassId) {
       return alert('대상 반을 1개 이상 선택해 주세요.');
@@ -371,33 +424,78 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       return alert('클리닉 대상 학생을 1명 이상 선택해 주세요.');
     }
 
+    let payload = {};
+    const selectedClassIds = targetClassIds.length > 0 ? targetClassIds : (targetClassId ? [targetClassId] : []);
+
+    if (createMode === 'WEEKLY') {
+      const weekDates = getWeekRange(weekStartDate).dates;
+      const enabledDays = weeklyDayConfigs
+        .filter((d) => d.enabled)
+        .map((d) => ({
+          date: weekDates[d.dayIdx],
+          startTime: d.startTime,
+          endTime: d.endTime,
+          title: newTitle || '클리닉 시간',
+        }));
+      if (enabledDays.length === 0) {
+        return alert('최소 1개 이상의 요일을 선택해 주세요.');
+      }
+      for (const d of enabledDays) {
+        if (timeToMinutes(d.endTime) <= timeToMinutes(d.startTime)) {
+          return alert(`${formatDateWithDayKo(d.date)}의 종료 시간은 시작 시간보다 늦어야 합니다.`);
+        }
+      }
+      payload = {
+        mode: 'WEEKLY',
+        days: enabledDays,
+        title: newTitle,
+        slotIntervalMinutes: 30,
+        durationMinutes: 120,
+        maxCapacity: isUnlimitedCapacity ? null : Number(newMaxCapacity),
+        targetType,
+        targetClassId: targetType === 'CLASS' ? selectedClassIds[0] || null : null,
+        targetClassIds: targetType === 'CLASS' ? selectedClassIds : [],
+        targetStudentIds: targetType === 'STUDENTS' ? targetStudentIds : [],
+        notice: newNotice,
+        sendPush: sendPushOnCreate,
+      };
+    } else {
+      if (!newDate) return alert('날짜를 선택해 주세요.');
+      payload = {
+        mode: 'SINGLE',
+        date: newDate,
+        title: newTitle,
+        startTime: newStartTime,
+        endTime: newEndTime,
+        slotIntervalMinutes: 30,
+        durationMinutes: 120,
+        maxCapacity: isUnlimitedCapacity ? null : Number(newMaxCapacity),
+        targetType,
+        targetClassId: targetType === 'CLASS' ? selectedClassIds[0] || null : null,
+        targetClassIds: targetType === 'CLASS' ? selectedClassIds : [],
+        targetStudentIds: targetType === 'STUDENTS' ? targetStudentIds : [],
+        notice: newNotice,
+        sendPush: sendPushOnCreate,
+      };
+    }
+
     try {
       setSubmitting(true);
-      const selectedClassIds = targetClassIds.length > 0 ? targetClassIds : (targetClassId ? [targetClassId] : []);
       const res = await fetch('/api/clinic/schedules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          date: newDate,
-          title: newTitle,
-          startTime: newStartTime,
-          endTime: newEndTime,
-          slotIntervalMinutes: 30,
-          durationMinutes: 120,
-          maxCapacity: isUnlimitedCapacity ? null : Number(newMaxCapacity),
-          targetType,
-          targetClassId: targetType === 'CLASS' ? selectedClassIds[0] || null : null,
-          targetClassIds: targetType === 'CLASS' ? selectedClassIds : [],
-          targetStudentIds: targetType === 'STUDENTS' ? targetStudentIds : [],
-          notice: newNotice,
-          sendPush: sendPushOnCreate,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '일정 개설 실패');
 
-      alert('🎉 클리닉 일정이 성공적으로 개설되었습니다!');
+      const createdCnt = data.createdCount || 1;
+      alert(
+        createdCnt > 1
+          ? `🎉 주간 클리닉 일정 ${createdCnt}일치가 한 번에 개설되었습니다!`
+          : '🎉 클리닉 일정이 성공적으로 개설되었습니다!'
+      );
       setActiveTab('TIMETABLE');
       setTargetStudentIds([]);
       setTargetClassIds([]);
@@ -2091,8 +2189,15 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                         <td className="p-3 font-mono font-bold text-indigo-700">
                                           ⏰ {b.start_time} ~ {b.end_time} ({formatDurationLabel(timeToMinutes(b.end_time) - timeToMinutes(b.start_time))})
                                         </td>
-                                        <td className="p-3 text-slate-600 max-w-xs truncate">
-                                          {b.subject || '-'}
+                                        <td className="p-3 text-slate-600 max-w-xs">
+                                          {b.assistant_memo ? (
+                                            <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 text-[11px] font-bold text-emerald-900">
+                                              🧑‍💻 {b.assistant_memo_by ? `${b.assistant_memo_by}: ` : ''}
+                                              {b.assistant_memo}
+                                            </div>
+                                          ) : (
+                                            <span className="truncate block">{b.subject || '-'}</span>
+                                          )}
                                         </td>
                                         <td className="p-3">
                                           <span className={`px-2 py-0.5 rounded-md text-[11px] font-black ${
@@ -2159,17 +2264,173 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                 </p>
               </div>
 
-              {/* 날짜 선택 */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black text-slate-700">📅 클리닉 진행 날짜</label>
-                <input
-                  type="date"
-                  value={newDate}
-                  onChange={(e) => setNewDate(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-800 focus:outline-indigo-500"
-                  required
-                />
+              {/* 개설 방식 토글: 주간 일괄 개설 (월~일) vs 하루 지정 개설 */}
+              <div className="grid grid-cols-2 gap-2 bg-white p-1.5 rounded-2xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setCreateMode('WEEKLY')}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-black transition cursor-pointer ${
+                    createMode === 'WEEKLY'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  📅 주간 일괄 개설 (월~일)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateMode('SINGLE')}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-black transition cursor-pointer ${
+                    createMode === 'SINGLE'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  📆 하루 지정 개설 (단일 날짜)
+                </button>
               </div>
+
+              {createMode === 'WEEKLY' ? (
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-black text-slate-800">
+                      📅 개설할 주(월~일) 및 요일별 운영 시간
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const { todayStr } = getNowKSTDateAndTime();
+                          setWeekStartDate(getWeekRange(todayStr).weekStart);
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      >
+                        이번 주
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const { todayStr } = getNowKSTDateAndTime();
+                          const mon = new Date(`${getWeekRange(todayStr).weekStart}T00:00:00Z`);
+                          mon.setUTCDate(mon.getUTCDate() + 7);
+                          setWeekStartDate(mon.toISOString().slice(0, 10));
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 cursor-pointer"
+                      >
+                        다음 주
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyPreviousWeek}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer"
+                      >
+                        📋 최근 주 시간표 복사
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">기준 날짜 선택:</span>
+                    <input
+                      type="date"
+                      value={weekStartDate}
+                      onChange={(e) => {
+                        if (e.target.value) setWeekStartDate(getWeekRange(e.target.value).weekStart);
+                      }}
+                      className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800"
+                    />
+                    <span className="text-[11px] font-extrabold text-indigo-700">
+                      ({formatDateWithDayKo(getWeekRange(weekStartDate).weekStart)} ~ {formatDateWithDayKo(getWeekRange(weekStartDate).weekEnd)})
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {(() => {
+                      const weekDates = getWeekRange(weekStartDate).dates;
+                      return weeklyDayConfigs.map((cfg) => (
+                        <div
+                          key={cfg.dayIdx}
+                          className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 rounded-xl border transition ${
+                            cfg.enabled
+                              ? 'bg-indigo-50/60 border-indigo-200'
+                              : 'bg-slate-50/60 border-slate-200/70 opacity-60'
+                          }`}
+                        >
+                          <label className="flex items-center gap-2 cursor-pointer min-w-[115px]">
+                            <input
+                              type="checkbox"
+                              checked={cfg.enabled}
+                              onChange={(e) =>
+                                setWeeklyDayConfigs((prev) =>
+                                  prev.map((item) =>
+                                    item.dayIdx === cfg.dayIdx ? { ...item, enabled: e.target.checked } : item
+                                  )
+                                )
+                              }
+                              className="w-4 h-4 accent-indigo-600 rounded"
+                            />
+                            <span
+                              className={`text-xs font-black ${
+                                cfg.dayIdx === 5
+                                  ? 'text-blue-700'
+                                  : cfg.dayIdx === 6
+                                  ? 'text-rose-600'
+                                  : 'text-slate-800'
+                              }`}
+                            >
+                              {formatDateWithDayKo(weekDates[cfg.dayIdx])}
+                            </span>
+                          </label>
+
+                          <div className="flex items-center gap-1.5 text-xs">
+                            <input
+                              type="time"
+                              step="1800"
+                              disabled={!cfg.enabled}
+                              value={cfg.startTime}
+                              onChange={(e) =>
+                                setWeeklyDayConfigs((prev) =>
+                                  prev.map((item) =>
+                                    item.dayIdx === cfg.dayIdx ? { ...item, startTime: e.target.value } : item
+                                  )
+                                )
+                              }
+                              className="bg-white border border-slate-200 rounded-lg px-2 py-1 font-bold text-slate-800 disabled:bg-slate-100"
+                            />
+                            <span className="text-slate-400 font-bold">~</span>
+                            <input
+                              type="time"
+                              step="1800"
+                              disabled={!cfg.enabled}
+                              value={cfg.endTime}
+                              onChange={(e) =>
+                                setWeeklyDayConfigs((prev) =>
+                                  prev.map((item) =>
+                                    item.dayIdx === cfg.dayIdx ? { ...item, endTime: e.target.value } : item
+                                  )
+                                )
+                              }
+                              className="bg-white border border-slate-200 rounded-lg px-2 py-1 font-bold text-slate-800 disabled:bg-slate-100"
+                            />
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                </div>
+              ) : (
+                /* 하루 지정 날짜 선택 */
+                <div className="space-y-1.5">
+                  <label className="text-xs font-black text-slate-700">📅 클리닉 진행 날짜</label>
+                  <input
+                    type="date"
+                    value={newDate}
+                    onChange={(e) => setNewDate(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-800 focus:outline-indigo-500"
+                    required
+                  />
+                </div>
+              )}
 
               {/* 제목 */}
               <div className="space-y-1.5">
@@ -2385,7 +2646,8 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                 )}
               </div>
 
-              {/* 운영 시간대 (시작 ~ 종료) */}
+              {/* 하루 지정 모드 전용 운영 시간대 (시작 ~ 종료) */}
+              {createMode === 'SINGLE' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label className="text-xs font-black text-slate-700">⏰ 시작 시간</label>
@@ -2439,6 +2701,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   </div>
                 </div>
               </div>
+              )}
 
               {/* 👥 정원 제한 옵션 */}
               <div className="space-y-2 bg-white p-4 rounded-2xl border border-slate-200">

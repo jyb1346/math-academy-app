@@ -77,6 +77,23 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <meta property="og:image:height" content="630" />
       </head>
       <body className="min-h-full flex flex-col">
+        <noscript>
+          <div
+            style={{
+              backgroundColor: "#dc2626",
+              color: "#ffffff",
+              padding: "14px 16px",
+              textAlign: "center",
+              fontSize: "13px",
+              fontWeight: 800,
+              lineHeight: 1.5,
+            }}
+          >
+            ⚠️ JavaScript가 꺼져 있어 로그인 및 버튼이 작동하지 않습니다.
+            <br />
+            아이폰: [설정 → Safari → 고급 → JavaScript]를 켠 뒤 앱을 다시 열어주세요.
+          </div>
+        </noscript>
         <TestServerBanner />
         <KakaoInAppHandler />
         {children}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 export default function Home() {
@@ -28,12 +29,12 @@ export default function Home() {
     <div className="min-h-screen bg-gray-50 flex flex-col">
       <header className="bg-white border-b border-gray-200 py-4 px-4 shadow-sm text-center">
         <div className="max-w-5xl mx-auto">
-          <h1 
-            onClick={() => router.push('/')}
+          <Link
+            href="/"
             className="text-xl sm:text-2xl font-bold text-blue-600 cursor-pointer inline-block"
           >
             품수학 학원 관리 시스템
-          </h1>
+          </Link>
         </div>
       </header>
 
@@ -46,12 +47,12 @@ export default function Home() {
             개별 맞춤 숙제 관리, 출결 알림, 일일 성취도 피드백까지 스마트하게 관리하세요.
           </p>
           <div className="pt-3">
-            <button
-              onClick={() => router.push('/login')}
-              className="bg-white text-blue-600 font-bold px-8 py-3.5 rounded-xl shadow-lg hover:bg-gray-100 transition text-base active:scale-95"
+            <Link
+              href="/login"
+              className="inline-block bg-white text-blue-600 font-bold px-8 py-3.5 rounded-xl shadow-lg hover:bg-gray-100 transition text-base active:scale-95"
             >
               로그인 / 강의실 접속하기
-            </button>
+            </Link>
           </div>
         </div>
       </section>

@@ -2093,7 +2093,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                       return (
                                         <div
                                           key={b.id}
-                                          className={`text-xs px-2.5 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 shadow-2xs transition ${cardStyle}`}
+                                          onClick={() => handleToggleAttendance(b)}
+                                          title={b.status === 'ATTENDED' ? '카드 클릭 시 출석 취소 (카운트다운 해제)' : '카드 클릭 시 출석 완료 체크 & 실시간 카운트다운 시작'}
+                                          className={`text-xs px-2.5 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 shadow-2xs transition cursor-pointer select-none hover:ring-2 hover:ring-emerald-400/50 active:scale-[0.98] ${cardStyle}`}
                                         >
                                           {/* 상태 뱃지 (등원 / 귀가 / 등원·귀가 / 재실) */}
                                           {isStarting && isEnding ? (
@@ -2123,25 +2125,25 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                             ({b.start_time}~{b.end_time})
                                           </span>
 
-                                          {/* 간편 출석 체크 버튼 */}
-                                          <button
-                                            type="button"
-                                            onClick={() => handleToggleAttendance(b)}
+                                          {/* 출석 상태 표시 뱃지 (카드 전체 클릭으로 토글) */}
+                                          <span
                                             className={`text-[10px] px-1.5 py-0.5 rounded font-black transition ${
                                               b.status === 'ATTENDED'
                                                 ? 'bg-emerald-600 text-white shadow-2xs'
-                                                : 'bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200'
+                                                : 'bg-white text-slate-600 border border-slate-200'
                                             }`}
-                                            title={b.status === 'ATTENDED' ? '출석 취소 (카운트다운 해제)' : '출석 완료 체크 & 실시간 카운트다운 시작'}
                                           >
                                             {b.status === 'ATTENDED' ? '✓ 출석' : '출석'}
-                                          </button>
+                                          </span>
 
-                                          {/* 예약 취소 버튼 */}
+                                          {/* 예약 취소 버튼 (출석 토글과 이벤트 분리) */}
                                           <button
                                             type="button"
-                                            onClick={() => handleDeleteBooking(b.id, b.users?.name)}
-                                            className="text-slate-400 hover:text-rose-600 text-xs px-1 font-bold"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleDeleteBooking(b.id, b.users?.name);
+                                            }}
+                                            className="text-slate-400 hover:text-rose-600 text-xs px-1 font-bold cursor-pointer"
                                             title="예약 취소"
                                           >
                                             ✕

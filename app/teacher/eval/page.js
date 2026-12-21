@@ -15,6 +15,7 @@ import {
   extractRecentBookNamesFromEvaluations,
   extractAllUniqueBookNamesFromEvaluations,
   updateBookStatusInComment,
+  updateBookMemoInComment,
   updateAllBooksStatusInComment,
   updateEvaluationProgressAndBooksInComment,
 } from '@/lib/evalUtils';
@@ -842,6 +843,55 @@ export default function TeacherEvalPage() {
       setInspectionAllEvals(revertUpdate);
       updateCachedClassEvaluations(revertUpdate);
       alert('과제 상태 수정 중 오류가 발생하여 이전 상태로 되돌렸습니다.');
+    }
+  };
+
+  // 📝 반 전체 과제 일괄 검사 모달용: 과제별 선생님 전용 한 줄 메모 저장 (학부모 비공개, ⚡ 0초 낙관적 UI)
+  const handleModalHomeworkMemoChange = async (evalId, bookName, newMemo) => {
+    const targetEval = mergedModalEvals.find((e) => e.id === evalId);
+    if (!targetEval) return;
+
+    const prevComment = targetEval.teacher_comment;
+    const updatedComment = updateBookMemoInComment(prevComment, bookName, newMemo);
+    if (updatedComment === prevComment) return;
+
+    const applyUpdate = (list) =>
+      list.map((item) =>
+        item.id === evalId ? { ...item, teacher_comment: updatedComment } : item
+      );
+
+    setClassAllEvals(applyUpdate);
+    setInspectionAllEvals(applyUpdate);
+    updateCachedClassEvaluations(applyUpdate);
+
+    const targetStudent = mergedModalStudents.find((s) => s.id === targetEval.student_id);
+    const studentDisplayName = homeworkModalStudent?.name || targetStudent?.name || '학생';
+    showToast(
+      String(newMemo || '').trim()
+        ? `📝 [${studentDisplayName}]의 [${bookName}] 선생님 메모가 저장되었습니다.`
+        : `🗑️ [${studentDisplayName}]의 [${bookName}] 선생님 메모가 삭제되었습니다.`
+    );
+
+    try {
+      const res = await fetch(`/api/eval/${evalId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ teacherComment: updatedComment }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || '메모 저장 실패');
+      }
+    } catch (err) {
+      console.error('handleModalHomeworkMemoChange error:', err);
+      const revertUpdate = (list) =>
+        list.map((item) =>
+          item.id === evalId ? { ...item, teacher_comment: prevComment } : item
+        );
+      setClassAllEvals(revertUpdate);
+      setInspectionAllEvals(revertUpdate);
+      updateCachedClassEvaluations(revertUpdate);
+      alert('과제 메모 저장 중 오류가 발생하여 이전 상태로 되돌렸습니다.');
     }
   };
 
@@ -3107,6 +3157,7 @@ export default function TeacherEvalPage() {
             allScores={allStudentScores}
             isLoading={inspectionLoading}
             onStatusChange={handleModalHomeworkStatusChange}
+            onMemoChange={handleModalHomeworkMemoChange}
             onBulkUpdateStudentStatus={handleBulkUpdateStudentHomeworkStatus}
             onBulkUpdateStudentAllPending={handleBulkUpdateStudentAllPending}
             onOpenStudentModal={(st) => setHomeworkModalStudent(st)}

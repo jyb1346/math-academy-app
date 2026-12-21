@@ -735,7 +735,7 @@ export default function ClassHomeworkInspectionModal({
                         return (
                           <td key={col.key} className="p-2 border-l border-slate-100">
                             <div className="space-y-1">
-                              <div className="text-[10px] text-slate-500 font-bold text-center truncate">
+                              <div className="text-xs text-slate-800 font-extrabold text-center truncate" title={task.range || '범위 미지정'}>
                                 {task.range || '범위 미지정'}
                               </div>
                               <div className="flex items-center justify-center gap-0.5">
@@ -970,33 +970,36 @@ export default function ClassHomeworkInspectionModal({
                                         : 'bg-white border-rose-200/90 shadow-2xs ring-1 ring-rose-100'
                                     }`}
                                   >
-                                    <div className="flex items-center justify-between text-xs gap-1.5">
-                                      <div className="flex items-center gap-1.5 truncate">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 min-w-0">
                                         {/* 날짜 태그 */}
-                                        <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 shrink-0">
+                                        <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 shrink-0">
                                           {task.formattedDate}
                                         </span>
                                         {task.className && (
-                                          <span className="text-[9.5px] font-extrabold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                                          <span className="text-[10.5px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                                             {task.className}
                                           </span>
                                         )}
                                         <span
-                                          className="font-extrabold text-slate-800 truncate"
+                                          className="text-sm font-black text-slate-900 truncate"
                                           title={task.bookName}
                                         >
                                           📖 {task.bookName}
                                         </span>
                                         {currentStatus === '완료' && hadInitialFailure && (
                                           <span
-                                            className="text-[9.5px] font-extrabold px-1.5 py-0.2 rounded bg-sky-100 text-sky-800 shrink-0"
+                                            className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 shrink-0"
                                             title={`최초 검사(${task.firstCheckedAt || '-'}): ${task.firstStatus} ➔ 완료(${task.completedAt || '-'})`}
                                           >
                                             지연완료(최초:{task.firstStatus})
                                           </span>
                                         )}
                                       </div>
-                                      <span className="text-[10.5px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded truncate max-w-[240px] shrink-0">
+                                      <span
+                                        className="text-sm font-black text-indigo-900 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-lg leading-snug"
+                                        title={task.range || '범위 미지정'}
+                                      >
                                         {task.range || '범위 미지정'}
                                       </span>
                                     </div>

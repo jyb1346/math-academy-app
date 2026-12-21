@@ -22,6 +22,7 @@ export default function ClassHomeworkInspectionModal({
   students = [],
   classAllEvals = [],
   onStatusChange,
+  onMemoChange,
   onBulkUpdateStudentStatus,
   onBulkUpdateStudentAllPending,
   onOpenStudentModal,
@@ -79,6 +80,24 @@ export default function ClassHomeworkInspectionModal({
   // 6. 검색어 (학생 이름 또는 반 이름)
   const [searchQuery, setSearchQuery] = useState('');
 
+  // 📝 과제별 선생님 전용 한 줄 메모 입력 임시 상태 ({ [`${evalId}_${bookName}`]: text })
+  const [memoDrafts, setMemoDrafts] = useState({});
+
+  const commitMemoDraft = (task) => {
+    const key = `${task.evalId}_${task.bookName}`;
+    if (memoDrafts[key] === undefined) return;
+    const nextVal = String(memoDrafts[key] || '').trim();
+    const prevVal = String(task.teacherMemo || '').trim();
+    if (nextVal !== prevVal && onMemoChange) {
+      onMemoChange(task.evalId, task.bookName, nextVal);
+    }
+    setMemoDrafts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
   // 7. 학생별 과제 데이터 집계 (O(N) 해시맵 그룹핑으로 렌더링 속도 최적화)
   const studentInspectionRows = useMemo(() => {
     if (!students || students.length === 0) return [];
@@ -132,6 +151,7 @@ export default function ClassHomeworkInspectionModal({
             bookName: b.name,
             range: b.range || '',
             status: b.status || '미체크',
+            teacherMemo: b.teacherMemo || '',
           });
         });
       });
@@ -869,6 +889,61 @@ export default function ClassHomeworkInspectionModal({
                                     );
                                   })}
                                 </div>
+
+                                {/* 📝 과제별 선생님 전용 한 줄 메모 (학부모 비공개 · Enter/포커스 해제 시 자동 저장) */}
+                                {(() => {
+                                  const memoKey = `${task.evalId}_${task.bookName}`;
+                                  const isEditingMemo = memoDrafts[memoKey] !== undefined;
+                                  const currentMemoVal = isEditingMemo
+                                    ? memoDrafts[memoKey]
+                                    : task.teacherMemo || '';
+                                  const hasSavedMemo = Boolean((task.teacherMemo || '').trim());
+                                  const isDirty =
+                                    isEditingMemo &&
+                                    String(memoDrafts[memoKey] || '').trim() !==
+                                      String(task.teacherMemo || '').trim();
+
+                                  return (
+                                    <div className="flex items-center gap-1.5 pt-1">
+                                      <input
+                                        type="text"
+                                        value={currentMemoVal}
+                                        onChange={(e) =>
+                                          setMemoDrafts((prev) => ({
+                                            ...prev,
+                                            [memoKey]: e.target.value,
+                                          }))
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            commitMemoDraft(task);
+                                            e.currentTarget.blur();
+                                          }
+                                        }}
+                                        onBlur={() => commitMemoDraft(task)}
+                                        placeholder="✏️ 선생님 메모 (예: 42번까지 완료, 50번 질문 · 학부모 비공개)"
+                                        className={`flex-1 text-xs rounded-lg px-2.5 py-1.5 font-bold transition focus:outline-hidden ${
+                                          hasSavedMemo || isEditingMemo
+                                            ? 'bg-amber-50/80 border border-amber-300 text-amber-950 focus:bg-white focus:border-indigo-400'
+                                            : 'bg-slate-50/80 border border-slate-200/80 text-slate-700 focus:bg-white focus:border-indigo-400'
+                                        }`}
+                                      />
+                                      {isDirty && (
+                                        <button
+                                          type="button"
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            commitMemoDraft(task);
+                                          }}
+                                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-black bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 cursor-pointer"
+                                        >
+                                          저장
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             );
                           })}

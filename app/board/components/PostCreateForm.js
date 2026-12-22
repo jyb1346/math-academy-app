@@ -57,7 +57,6 @@ export default function PostCreateForm({
             <option value="HOMEWORK">📝 숙제 알림</option>
             <option value="NOTICE">📢 공지사항</option>
             <option value="VIDEO">🎬 복습 영상</option>
-            <option value="MATERIAL">📄 수업자료 (JPG/PDF)</option>
           </select>
 
           {newCategory === 'HOMEWORK' && (
@@ -226,7 +225,7 @@ export default function PostCreateForm({
               <span className="text-base">📎</span>
               <div>
                 <label className="block text-xs sm:text-sm font-bold text-emerald-900 leading-tight">
-                  첨부파일 / 수업자료 <span className="text-[11px] font-medium text-emerald-700">(JPG, PNG, PDF)</span>
+                  첨부파일 <span className="text-[11px] font-medium text-emerald-700">(JPG, PNG, PDF)</span>
                 </label>
                 <p className="text-[10px] text-emerald-600">이미지 및 문서는 게시글에 바로 첨부됩니다.</p>
               </div>

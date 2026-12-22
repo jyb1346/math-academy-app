@@ -27,21 +27,34 @@ export default function CategoryTabs({
 
         <button
           type="button"
-          onClick={() => setCategory('NOTICE_HOMEWORK')}
-          className={`py-2.5 px-1 rounded-xl text-xs sm:text-sm font-black transition text-center flex items-center justify-center gap-1 ${
-            category === 'NOTICE_HOMEWORK'
+          onClick={() => setCategory('HOMEWORK')}
+          className={`py-2.5 px-1 rounded-xl text-xs sm:text-sm font-black transition text-center flex items-center justify-center gap-1 cursor-pointer ${
+            category === 'HOMEWORK'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
           }`}
         >
           <span>📝</span>
-          <span className="truncate">숙제·공지</span>
+          <span className="truncate">숙제</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCategory('NOTICE')}
+          className={`py-2.5 px-1 rounded-xl text-xs sm:text-sm font-black transition text-center flex items-center justify-center gap-1 cursor-pointer ${
+            category === 'NOTICE'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+          }`}
+        >
+          <span>📢</span>
+          <span className="truncate">공지사항</span>
         </button>
 
         <button
           type="button"
           onClick={() => setCategory('VIDEO')}
-          className={`py-2.5 px-1 rounded-xl text-xs sm:text-sm font-black transition text-center flex items-center justify-center gap-1 ${
+          className={`py-2.5 px-1 rounded-xl text-xs sm:text-sm font-black transition text-center flex items-center justify-center gap-1 cursor-pointer ${
             category === 'VIDEO'
               ? 'bg-blue-600 text-white shadow-xs'
               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
@@ -49,19 +62,6 @@ export default function CategoryTabs({
         >
           <span>🎬</span>
           <span className="truncate">복습영상</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setCategory('MATERIAL')}
-          className={`py-2.5 px-1 rounded-xl text-xs sm:text-sm font-black transition text-center flex items-center justify-center gap-1 ${
-            category === 'MATERIAL'
-              ? 'bg-blue-600 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-          }`}
-        >
-          <span>📁</span>
-          <span className="truncate">수업자료</span>
         </button>
       </div>
 

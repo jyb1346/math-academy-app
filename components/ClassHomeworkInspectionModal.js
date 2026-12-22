@@ -33,12 +33,20 @@ export default function ClassHomeworkInspectionModal({
   showToast,
   isLoading = false,
 }) {
+  // 4-B. 🔀 반 이동 학생의 이전·타 반 과제도 함께 보기 토글
+  const [includeOtherClassHomework, setIncludeOtherClassHomework] = useState(false);
+
   // 1. 과제가 부여된 과거/현재 수업 날짜 목록 추출 (모달 닫혀 있을 땐 연산 생략)
   const availableDates = useMemo(() => {
     if (!isOpen) return [];
     const datesMap = new Map();
     (classAllEvals || []).forEach((ev) => {
-      if (selectedClassId && selectedClassId !== 'ALL' && !isEvalMatchingClass(ev, selectedClassId)) {
+      if (
+        !includeOtherClassHomework &&
+        selectedClassId &&
+        selectedClassId !== 'ALL' &&
+        !isEvalMatchingClass(ev, selectedClassId)
+      ) {
         return;
       }
       const parsed = parseEvaluationRecord(ev);
@@ -48,7 +56,7 @@ export default function ClassHomeworkInspectionModal({
     });
 
     return Array.from(datesMap.keys()).sort((a, b) => new Date(b) - new Date(a));
-  }, [isOpen, classAllEvals, selectedClassId]);
+  }, [isOpen, classAllEvals, selectedClassId, includeOtherClassHomework]);
 
   // 2. 검사 범위 필터: 'ALL' (모든 날짜 누적 통합) | 'YYYY-MM-DD' (특정 날짜)
   const [selectedDateFilter, setSelectedDateFilter] = useState('ALL');
@@ -124,7 +132,12 @@ export default function ClassHomeworkInspectionModal({
 
     const evalsByStudentMap = new Map();
     (classAllEvals || []).forEach((ev) => {
-      if (selectedClassId && selectedClassId !== 'ALL' && !isEvalMatchingClass(ev, selectedClassId)) {
+      if (
+        !includeOtherClassHomework &&
+        selectedClassId &&
+        selectedClassId !== 'ALL' &&
+        !isEvalMatchingClass(ev, selectedClassId)
+      ) {
         return;
       }
       const list = evalsByStudentMap.get(ev.student_id) || [];
@@ -231,7 +244,7 @@ export default function ClassHomeworkInspectionModal({
         hasIncomplete,
       };
     });
-  }, [isOpen, students, classAllEvals, selectedClassId, allScores, selectedDateFilter, excludeLatestHomework, diagnosticPeriodScope]);
+  }, [isOpen, students, classAllEvals, selectedClassId, allScores, selectedDateFilter, excludeLatestHomework, diagnosticPeriodScope, includeOtherClassHomework]);
 
   // 9. 통계 계산
   const stats = useMemo(() => {
@@ -483,6 +496,26 @@ export default function ClassHomeworkInspectionModal({
                 />
                 <span>✅ 완료 과제 숨김</span>
               </label>
+
+              {/* 4-B. 🔀 이전 반(타 반) 과제도 함께 보기 토글 */}
+              {selectedClassId && selectedClassId !== 'ALL' && (
+                <label
+                  className={`flex items-center gap-1.5 cursor-pointer px-2.5 py-1 rounded-xl border text-xs font-black transition select-none shadow-2xs ${
+                    includeOtherClassHomework
+                      ? 'bg-indigo-100 border-indigo-400 text-indigo-950 ring-1 ring-indigo-300'
+                      : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
+                  }`}
+                  title="반을 옮긴 학생의 이전 반(예: 중3 A -> 중3 B) 과제표도 현재 반 화면에서 함께 확인하고 체크합니다"
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeOtherClassHomework}
+                    onChange={(e) => setIncludeOtherClassHomework(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <span>🔀 이전 반 과제 포함</span>
+                </label>
+              )}
 
               {/* 5. 🧠 AI 진단 기간 범위 & 리포트 일괄 펼침 토글 */}
               <div className="flex items-center p-0.5 bg-slate-200/70 rounded-xl border border-slate-200 text-xs font-bold">

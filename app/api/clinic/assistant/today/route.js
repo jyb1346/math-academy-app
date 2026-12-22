@@ -110,7 +110,7 @@ export async function GET(req) {
         .slice(0, 10);
       const { data: evalRows } = await db
         .from('daily_evaluations')
-        .select('id, student_id, eval_date, homework_status, homework_note, progress_note, comment')
+        .select('id, student_id, eval_date, teacher_comment')
         .in('student_id', bookedStudentIds)
         .gte('eval_date', cutoffDate)
         .order('eval_date', { ascending: false });

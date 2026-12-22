@@ -66,12 +66,11 @@ export default function PostEditModal({
           {/* 1. 카테고리 선택 탭 */}
           <div>
             <label className="block text-[11px] font-bold text-slate-500 mb-1">게시글 유형</label>
-            <div className="grid grid-cols-4 gap-1.5 bg-slate-100 p-1 rounded-2xl">
+            <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl">
               {[
                 { key: 'HOMEWORK', label: '📝 숙제', color: 'bg-blue-600' },
-                { key: 'NOTICE', label: '📢 공지', color: 'bg-indigo-600' },
-                { key: 'VIDEO', label: '🎬 영상', color: 'bg-purple-600' },
-                { key: 'MATERIAL', label: '📄 자료', color: 'bg-emerald-600' },
+                { key: 'NOTICE', label: '📢 공지사항', color: 'bg-indigo-600' },
+                { key: 'VIDEO', label: '🎬 복습영상', color: 'bg-purple-600' },
               ].map((tab) => (
                 <button
                   key={tab.key}

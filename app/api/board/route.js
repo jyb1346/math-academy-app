@@ -26,6 +26,9 @@ function filterVisiblePosts(posts, user, myClassIds, myTeacherIds = []) {
   });
 }
 
+// 2026-12-22 게시판 분리(숙제 / 공지사항) 이전의 기존 NOTICE 게시물은 모두 HOMEWORK로 일괄 이전
+const LEGACY_NOTICE_MIGRATION_CUTOFF = '2026-12-22T02:00:00.000Z';
+
 // GET /api/board — 게시글 + 반/학생/읽음확인 초기 데이터 일괄 조회 (역할별로 범위 제한)
 export async function GET(req) {
   const { user, error } = requireSession(req);
@@ -33,6 +36,17 @@ export async function GET(req) {
 
   const db = getSupabaseAdmin(req);
   const isStudent = user.role === 'STUDENT';
+
+  // 기존 '숙제·공지' 통합 탭에 있던 이전 NOTICE 게시글을 1회성으로 HOMEWORK로 자동 이전 (멱등성 보장)
+  try {
+    await db
+      .from('posts')
+      .update({ category: 'HOMEWORK' })
+      .eq('category', 'NOTICE')
+      .lt('created_at', LEGACY_NOTICE_MIGRATION_CUTOFF);
+  } catch (migErr) {
+    console.warn('Legacy notice-to-homework migration skipped:', migErr);
+  }
 
   // 서로 의존관계가 없는 조회는 병렬로 실행하고 필요한 컬럼만 한정하여 지연을 대폭 단축
   const [classesRes, csRes, postsRes, confirmRes, studentsRes] = await Promise.all([

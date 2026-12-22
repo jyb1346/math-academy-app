@@ -431,12 +431,12 @@ function BoardMain() {
 
   useEffect(() => {
     const catParam = searchParams.get('category');
-    if (catParam === 'HOMEWORK' || catParam === 'NOTICE' || catParam === 'NOTICE_HOMEWORK') {
-      setCategory('NOTICE_HOMEWORK');
+    if (catParam === 'HOMEWORK' || catParam === 'NOTICE_HOMEWORK') {
+      setCategory('HOMEWORK');
+    } else if (catParam === 'NOTICE') {
+      setCategory('NOTICE');
     } else if (catParam === 'VIDEO') {
       setCategory('VIDEO');
-    } else if (catParam === 'MATERIAL') {
-      setCategory('MATERIAL');
     } else if (catParam === 'ALL') {
       setCategory('ALL');
     }
@@ -661,7 +661,7 @@ function BoardMain() {
           userIds: targetUserIds,
           title: `🚨 [숙제 마감 알림] ${post.title}`,
           message: `제출 마감일: ${post.due_date || '기한 미지정'}. 잊지 말고 숙제를 확인해 주세요!`,
-          url: '/board?category=NOTICE_HOMEWORK',
+          url: '/board?category=HOMEWORK',
         }),
       });
 
@@ -958,16 +958,16 @@ function BoardMain() {
       if (String(post.class_id) !== String(selectedClassId)) return false;
     }
 
-    // 3. 상단 3대 카테고리 필터
-    if (category === 'NOTICE_HOMEWORK') {
-      return post.category === 'HOMEWORK' || post.category === 'NOTICE';
+    // 3. 상단 카테고리 필터 (전체 / 숙제 / 공지사항 / 복습영상, 수업자료 탭 제거)
+    if (category === 'HOMEWORK') {
+      return post.category === 'HOMEWORK';
+    } else if (category === 'NOTICE') {
+      return post.category === 'NOTICE';
     } else if (category === 'VIDEO') {
       return post.category === 'VIDEO';
-    } else if (category === 'MATERIAL') {
-      return post.category === 'MATERIAL';
     }
 
-    return true;
+    return post.category !== 'MATERIAL';
   });
 
   // 🎯 특정 게시글의 확인자 및 미확인자 목록 계산

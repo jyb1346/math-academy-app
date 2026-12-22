@@ -74,6 +74,7 @@ export default function AdminDashboard() {
   const [teacherName, setTeacherName] = useState('');
   const [teacherEmail, setTeacherEmail] = useState('');
   const [teacherRole, setTeacherRole] = useState('TEACHER');
+  const [uploadingPhones, setUploadingPhones] = useState(false);
 
   const router = useRouter();
 
@@ -377,6 +378,41 @@ export default function AdminDashboard() {
       fetchAdminData(user.id);
     } catch (err) {
       alert(`담당 선생님 변경 실패: ${err.message}`);
+    }
+  };
+
+  // 📲 엑셀 파일로 비어있는 학생 본인 연락처 일괄 채우기
+  const handleBulkPhoneUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      setUploadingPhones(true);
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/admin/students/bulk-phones', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '일괄 반영 실패');
+
+      const lines = [
+        `✅ 비어있던 학생 본인 연락처 ${data.updatedCount}명이 자동 채워졌습니다!`,
+        data.skippedAlreadyFilled > 0
+          ? `• 이미 입력되어 있어 건너뛴 학생: ${data.skippedAlreadyFilled}명`
+          : null,
+        data.unmatchedCount > 0
+          ? `• 학원 명단과 일치하지 않은 이름(${data.unmatchedCount}건): ${(data.unmatchedNames || []).slice(0, 10).join(', ')}`
+          : null,
+      ].filter(Boolean);
+      alert(lines.join('\n'));
+      fetchAdminData(user.id);
+    } catch (err) {
+      alert(`학생 연락처 일괄 채우기 실패: ${err.message}`);
+    } finally {
+      setUploadingPhones(false);
     }
   };
 
@@ -1048,6 +1084,24 @@ export default function AdminDashboard() {
               </p>
             </div>
             <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+              <label
+                className={`px-3 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer flex items-center gap-1 ${
+                  uploadingPhones
+                    ? 'bg-slate-100 text-slate-400 border-slate-200'
+                    : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200 shadow-2xs'
+                }`}
+                title="엑셀(.xlsx/.xls/.csv)에서 비어있는 학생 본인 연락처만 자동으로 채웁니다"
+              >
+                <span>📲</span>
+                <span>{uploadingPhones ? '연락처 반영 중...' : '엑셀로 학생 연락처 채우기'}</span>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  disabled={uploadingPhones}
+                  onChange={handleBulkPhoneUpload}
+                  className="hidden"
+                />
+              </label>
               <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
                 <button
                   type="button"

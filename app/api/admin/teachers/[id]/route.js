@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { loadScoreStore, saveScoreStore } from '@/lib/scoreStore';
 
 // DELETE /api/admin/teachers/[id] — 강사 계정 삭제 (원장 전용, 본인/다른 원장 계정은 삭제 불가)
 export async function DELETE(req, { params }) {
@@ -20,6 +21,16 @@ export async function DELETE(req, { params }) {
 
   const { error: deleteErr } = await db.from('users').delete().eq('id', id);
   if (deleteErr) return NextResponse.json({ error: deleteErr.message }, { status: 500 });
+
+  try {
+    const store = await loadScoreStore(db);
+    if (store?.staffRoles?.[id]) {
+      delete store.staffRoles[id];
+      await saveScoreStore(db, store, { deletedStaffRoleIds: [id] });
+    }
+  } catch (e) {
+    console.warn('Failed to clean up staffRole on delete:', e);
+  }
 
   return NextResponse.json({ ok: true });
 }

@@ -18,7 +18,7 @@ async function loadOwnedEval(db, id, userId) {
     return { existing };
   }
 
-  // 2) 반 인계로 담당 선생님이 바뀐 경우: 해당 평가가 속한 반의 현재 담당 선생님에게 허용 (원장 일괄 예외 없음)
+  // 2) 반 인계 또는 학생 반 이동으로 담당 선생님이 바뀐 경우 허용 (원장 일괄 예외 없음)
   const parsed = parseEvaluationRecord(existing);
   if (parsed?.classId) {
     const { data: cls } = await db
@@ -28,6 +28,24 @@ async function loadOwnedEval(db, id, userId) {
       .maybeSingle();
     if (cls && String(cls.teacher_id) === String(userId)) {
       return { existing };
+    }
+    // 학생이 이전 반(parsed.classId)에서 다른 반으로 이동한 경우: 현재 학생이 속한 반의 담당 선생님에게 이전 반 숙제 체크 허용
+    if (existing.student_id) {
+      const { data: csRows } = await db
+        .from('class_students')
+        .select('class_id')
+        .eq('student_id', existing.student_id);
+      const enrolledClassIds = (csRows || []).map((r) => String(r.class_id)).filter(Boolean);
+      const stillInEvalClass = enrolledClassIds.includes(String(parsed.classId));
+      if (!stillInEvalClass && enrolledClassIds.length > 0) {
+        const { data: currentClasses } = await db
+          .from('classes')
+          .select('id, teacher_id')
+          .in('id', enrolledClassIds);
+        if ((currentClasses || []).some((c) => String(c.teacher_id) === String(userId))) {
+          return { existing };
+        }
+      }
     }
   } else if (existing.student_id) {
     // 구버전(반 태그 없음) 기록: 현재 이 학생의 반을 맡고 있고, 기존 작성자가 더 이상 이 학생의 어떤 반도 맡지 않을 때 허용

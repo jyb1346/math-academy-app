@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireSession, attachSessionCookie } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { loadScoreStore } from '@/lib/scoreStore';
 
 export async function GET(req) {
   const { user, error } = requireSession(req);
@@ -16,6 +17,17 @@ export async function GET(req) {
 
   if (!freshUser) {
     return NextResponse.json({ error: '사용자를 찾을 수 없습니다.' }, { status: 401 });
+  }
+
+  if (freshUser.role === 'TEACHER') {
+    try {
+      const store = await loadScoreStore(db);
+      if (store?.staffRoles?.[freshUser.id] === 'ASSISTANT') {
+        freshUser.role = 'ASSISTANT';
+      }
+    } catch (e) {
+      console.warn('staffRole check in /api/auth/me skipped:', e);
+    }
   }
 
   const res = NextResponse.json({ user: freshUser });

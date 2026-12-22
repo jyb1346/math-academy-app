@@ -79,8 +79,18 @@ export async function POST(req) {
       }
     }
 
-    // 4. 클라이언트 반환 시 비밀번호 필드 완전 제거
+    // 4. 클라이언트 반환 시 비밀번호 필드 완전 제거 + 조교 역할(staffRoles) 매핑 적용
     const { password: _, ...safeUser } = user;
+    if (safeUser.role === 'TEACHER') {
+      try {
+        const store = await loadScoreStore(dbClient);
+        if (store?.staffRoles?.[safeUser.id] === 'ASSISTANT') {
+          safeUser.role = 'ASSISTANT';
+        }
+      } catch (e) {
+        console.warn('staffRole check skipped:', e);
+      }
+    }
 
     const res = NextResponse.json({
       ok: true,

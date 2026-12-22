@@ -23,7 +23,10 @@ export async function GET(req) {
 
   await purgeExpiredDeletedStudents(db, scoreStore);
 
-  const teachers = (teachersRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+  const staffRoles = scoreStore?.staffRoles || {};
+  const teachers = (teachersRes.data || [])
+    .map((t) => (staffRoles[t.id] === 'ASSISTANT' ? { ...t, role: 'ASSISTANT' } : t))
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
   const classes = (classesRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
   const sortedStudents = (studentsRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
   const students = enrichStudentsWithProfiles(sortedStudents, scoreStore?.studentProfiles || {});

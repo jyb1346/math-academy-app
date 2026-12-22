@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { isEvalMatchingClass } from '@/lib/evalUtils';
+import { isEvalMatchingClass, parseEvaluationRecord } from '@/lib/evalUtils';
 
 // GET /api/eval/class/[classId] — 반 소속 학생 목록 + 최근 과제표 일괄 조회 (판서수업 모드 및 반별/전체반 출석부·과제 검사)
 export async function GET(req, { params }) {
@@ -84,17 +84,39 @@ export async function GET(req, { params }) {
 
     let evaluations = [];
     if (studentIds.length > 0) {
-      const { data: evalData, error: evalErr } = await db
-        .from('daily_evaluations')
-        .select('*')
-        .in('student_id', studentIds)
-        .order('eval_date', { ascending: false });
+      const [{ data: evalData, error: evalErr }, { data: allStudentCs }] = await Promise.all([
+        db
+          .from('daily_evaluations')
+          .select('*')
+          .in('student_id', studentIds)
+          .order('eval_date', { ascending: false }),
+        db
+          .from('class_students')
+          .select('student_id, class_id')
+          .in('student_id', studentIds),
+      ]);
 
       if (evalErr) return NextResponse.json({ error: evalErr.message }, { status: 500 });
-      // 전체 반 조회 시에도 본인(해당 선생님)이 작성한 피드백만 필터링하여 타 강사 특강 기록과 혼선 방지
-      evaluations = (evalData || []).filter(
-        (ev) => !ev.teacher_id || String(ev.teacher_id) === String(user.id)
-      );
+
+      const activeClassesByStudent = new Map();
+      (allStudentCs || []).forEach((row) => {
+        const sid = String(row.student_id);
+        if (!activeClassesByStudent.has(sid)) activeClassesByStudent.set(sid, new Set());
+        activeClassesByStudent.get(sid).add(String(row.class_id));
+      });
+
+      // 본인 작성 기록 + 반을 옮긴 학생의 이전 반(현재 미소속 반) 기록도 자연스럽게 포함
+      evaluations = (evalData || []).filter((ev) => {
+        if (!ev.teacher_id || String(ev.teacher_id) === String(user.id)) return true;
+        const parsed = parseEvaluationRecord(ev);
+        if (parsed.classId) {
+          const enrolledSet = activeClassesByStudent.get(String(ev.student_id));
+          if (!enrolledSet || !enrolledSet.has(String(parsed.classId))) {
+            return true;
+          }
+        }
+        return false;
+      });
     }
 
     return NextResponse.json({ students, evaluations });
@@ -128,17 +150,39 @@ export async function GET(req, { params }) {
 
   let evaluations = [];
   if (studentIds.length > 0) {
-    const { data: evalData, error: evalErr } = await db
-      .from('daily_evaluations')
-      .select('*')
-      .in('student_id', studentIds)
-      .order('eval_date', { ascending: false });
+    const [{ data: evalData, error: evalErr }, { data: allStudentCs }] = await Promise.all([
+      db
+        .from('daily_evaluations')
+        .select('*')
+        .in('student_id', studentIds)
+        .order('eval_date', { ascending: false }),
+      db
+        .from('class_students')
+        .select('student_id, class_id')
+        .in('student_id', studentIds),
+    ]);
 
     if (evalErr) return NextResponse.json({ error: evalErr.message }, { status: 500 });
-    // 해당 반(classRow.id)에 속한 평가(또는 반 태그 없는 동일 강사의 기존 평가)만 필터링하여 정규반/특강반 분리
-    evaluations = (evalData || []).filter((ev) =>
-      isEvalMatchingClass(ev, classRow.id, classRow.teacher_id)
-    );
+
+    const activeClassesByStudent = new Map();
+    (allStudentCs || []).forEach((row) => {
+      const sid = String(row.student_id);
+      if (!activeClassesByStudent.has(sid)) activeClassesByStudent.set(sid, new Set());
+      activeClassesByStudent.get(sid).add(String(row.class_id));
+    });
+
+    // 1) 현재 반(classRow.id)에 속한 평가 + 2) 반을 옮긴 학생의 이전 반(현재 미소속 반) 평가도 자연스럽게 포함
+    evaluations = (evalData || []).filter((ev) => {
+      if (isEvalMatchingClass(ev, classRow.id, classRow.teacher_id)) return true;
+      const parsed = parseEvaluationRecord(ev);
+      if (parsed.classId) {
+        const enrolledSet = activeClassesByStudent.get(String(ev.student_id));
+        if (!enrolledSet || !enrolledSet.has(String(parsed.classId))) {
+          return true;
+        }
+      }
+      return false;
+    });
   }
 
   return NextResponse.json({ students, evaluations });

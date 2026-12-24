@@ -25,7 +25,11 @@ export async function GET(req) {
 
   const staffRoles = scoreStore?.staffRoles || {};
   const teachers = (teachersRes.data || [])
-    .map((t) => (staffRoles[t.id] === 'ASSISTANT' ? { ...t, role: 'ASSISTANT' } : t))
+    .map((t) =>
+      staffRoles[t.id] === 'ASSISTANT' || staffRoles[t.id] === 'KIOSK'
+        ? { ...t, role: staffRoles[t.id] }
+        : t
+    )
     .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
   const classes = (classesRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
   const sortedStudents = (studentsRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));

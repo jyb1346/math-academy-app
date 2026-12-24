@@ -15,10 +15,11 @@ export async function POST(req) {
     return NextResponse.json({ error: '이름과 이메일/아이디를 입력해 주세요.' }, { status: 400 });
   }
 
-  const targetRole = role === 'ASSISTANT' ? 'ASSISTANT' : 'TEACHER';
+  const targetRole =
+    role === 'ASSISTANT' ? 'ASSISTANT' : role === 'KIOSK' ? 'KIOSK' : 'TEACHER';
 
   const db = getSupabaseAdmin(req);
-  // users_role_check 제약 호환을 위해 DB users.role은 'TEACHER'로 저장하고, 조교 여부는 scoreStore.staffRoles에 기록
+  // users_role_check 제약 호환을 위해 DB users.role은 'TEACHER'로 저장하고, 조교/키오스크 여부는 scoreStore.staffRoles에 기록
   const payload = {
     name: name.trim(),
     email: email.trim(),
@@ -33,13 +34,13 @@ export async function POST(req) {
     .single();
   if (insertErr) return NextResponse.json({ error: insertErr.message }, { status: 500 });
 
-  if (targetRole === 'ASSISTANT' && inserted?.id) {
+  if ((targetRole === 'ASSISTANT' || targetRole === 'KIOSK') && inserted?.id) {
     try {
       const store = await loadScoreStore(db);
-      store.staffRoles = { ...(store.staffRoles || {}), [inserted.id]: 'ASSISTANT' };
+      store.staffRoles = { ...(store.staffRoles || {}), [inserted.id]: targetRole };
       await saveScoreStore(db, store);
     } catch (e) {
-      console.error('Failed to save ASSISTANT staffRole:', e);
+      console.error('Failed to save staffRole:', e);
     }
   }
 

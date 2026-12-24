@@ -22,8 +22,9 @@ export async function GET(req) {
   if (freshUser.role === 'TEACHER') {
     try {
       const store = await loadScoreStore(db);
-      if (store?.staffRoles?.[freshUser.id] === 'ASSISTANT') {
-        freshUser.role = 'ASSISTANT';
+      const mappedRole = store?.staffRoles?.[freshUser.id];
+      if (mappedRole === 'ASSISTANT' || mappedRole === 'KIOSK') {
+        freshUser.role = mappedRole;
       }
     } catch (e) {
       console.warn('staffRole check in /api/auth/me skipped:', e);

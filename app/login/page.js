@@ -47,6 +47,9 @@ export default function LoginPage() {
       } else if (userData.role === 'ASSISTANT') {
         // 조교 계정은 로그인 즉시 [오늘의 클리닉 관제판]으로 이동
         router.push('/assistant/clinic');
+      } else if (userData.role === 'KIOSK') {
+        // 로비 클리닉 신청 전용 태블릿 계정은 로그인 즉시 [키오스크 클리닉 신청]으로 이동
+        router.push('/kiosk/clinic');
       } else if (userData.role === 'STUDENT') {
         router.push('/student/dashboard');
       } else {

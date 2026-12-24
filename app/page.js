@@ -16,6 +16,8 @@ export default function Home() {
           router.push('/teacher/dashboard');
         } else if (user.role === 'ASSISTANT') {
           router.push('/assistant/clinic');
+        } else if (user.role === 'KIOSK') {
+          router.push('/kiosk/clinic');
         } else if (user.role === 'STUDENT') {
           router.push('/student/dashboard');
         }

@@ -13,6 +13,21 @@ export async function PATCH(req, { params }) {
     const body = await req.json();
     const db = getSupabaseAdmin(req);
 
+    // 일반 강사(TEACHER)는 본인이 개설한 클리닉 일정만 수정/마감 가능
+    if (user.role === 'TEACHER') {
+      const { data: ownerRow } = await db
+        .from('clinic_schedules')
+        .select('teacher_id')
+        .eq('id', id)
+        .maybeSingle();
+      if (ownerRow?.teacher_id && String(ownerRow.teacher_id) !== String(user.id)) {
+        return NextResponse.json(
+          { error: '본인이 개설한 클리닉 일정만 수정할 수 있습니다.' },
+          { status: 403 }
+        );
+      }
+    }
+
     const updateData = {};
     if (body.title !== undefined) updateData.title = body.title.trim();
     if (body.date !== undefined) updateData.date = body.date;
@@ -70,6 +85,21 @@ export async function DELETE(req, { params }) {
   try {
     const { id } = await params;
     const db = getSupabaseAdmin(req);
+
+    // 일반 강사(TEACHER)는 본인이 개설한 클리닉 일정만 삭제 가능
+    if (user.role === 'TEACHER') {
+      const { data: ownerRow } = await db
+        .from('clinic_schedules')
+        .select('teacher_id')
+        .eq('id', id)
+        .maybeSingle();
+      if (ownerRow?.teacher_id && String(ownerRow.teacher_id) !== String(user.id)) {
+        return NextResponse.json(
+          { error: '본인이 개설한 클리닉 일정만 삭제할 수 있습니다.' },
+          { status: 403 }
+        );
+      }
+    }
 
     const { error: delErr } = await db
       .from('clinic_schedules')

@@ -142,7 +142,12 @@ export default function AdminDashboard() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '생성 실패');
 
-      const roleLabel = teacherRole === 'ASSISTANT' ? '클리닉 조교' : '선생님';
+      const roleLabel =
+        teacherRole === 'ASSISTANT'
+          ? '클리닉 조교'
+          : teacherRole === 'KIOSK'
+          ? '로비 클리닉 키오스크'
+          : '선생님';
       alert(`[${teacherName}] ${roleLabel} 계정이 생성되었습니다.\n초기 비밀번호: 1234`);
       setTeacherName('');
       setTeacherEmail('');
@@ -864,17 +869,30 @@ export default function AdminDashboard() {
             >
               <option value="TEACHER">📘 선생님 (수업/교무실)</option>
               <option value="ASSISTANT">🧑‍💻 조교 (오늘의 클리닉 전용)</option>
+              <option value="KIOSK">📱 로비 키오스크 (클리닉 신청 전용)</option>
             </select>
             <input
               type="text"
-              placeholder={teacherRole === 'ASSISTANT' ? '조교 이름 (예: 김조교)' : '선생님 이름 (예: 이선생)'}
+              placeholder={
+                teacherRole === 'ASSISTANT'
+                  ? '조교 이름 (예: 김조교)'
+                  : teacherRole === 'KIOSK'
+                  ? '기기 이름 (예: 로비태블릿)'
+                  : '선생님 이름 (예: 이선생)'
+              }
               value={teacherName}
               onChange={(e) => setTeacherName(e.target.value)}
               className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800"
             />
             <input
               type="text"
-              placeholder={teacherRole === 'ASSISTANT' ? '아이디 (예: ta1)' : '아이디/이메일 (예: teacher2@test.com)'}
+              placeholder={
+                teacherRole === 'ASSISTANT'
+                  ? '아이디 (예: ta1)'
+                  : teacherRole === 'KIOSK'
+                  ? '아이디 (예: kiosk)'
+                  : '아이디/이메일 (예: teacher2@test.com)'
+              }
               value={teacherEmail}
               onChange={(e) => setTeacherEmail(e.target.value)}
               className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800"
@@ -884,14 +902,20 @@ export default function AdminDashboard() {
               className={`text-white font-bold py-3 rounded-2xl text-xs shadow-sm transition cursor-pointer ${
                 teacherRole === 'ASSISTANT'
                   ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : teacherRole === 'KIOSK'
+                  ? 'bg-indigo-600 hover:bg-indigo-700'
                   : 'bg-amber-600 hover:bg-amber-700'
               }`}
             >
-              {teacherRole === 'ASSISTANT' ? '+ 조교 계정 생성' : '+ 선생님 계정 생성'}
+              {teacherRole === 'ASSISTANT'
+                ? '+ 조교 계정 생성'
+                : teacherRole === 'KIOSK'
+                ? '+ 키오스크 계정 생성'
+                : '+ 선생님 계정 생성'}
             </button>
           </form>
 
-          {/* 강사·조교 태그 리스트 & 삭제 버튼 */}
+          {/* 강사·조교·키오스크 태그 리스트 & 삭제 버튼 */}
           <div className="flex flex-wrap gap-2.5 pt-2">
             {allTeachers.map((t) => (
               <div
@@ -899,15 +923,29 @@ export default function AdminDashboard() {
                 className={`border pl-3.5 pr-2.5 py-2 rounded-2xl text-xs font-bold flex items-center gap-2.5 shadow-2xs ${
                   t.role === 'ASSISTANT'
                     ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                    : t.role === 'KIOSK'
+                    ? 'bg-indigo-50/70 border-indigo-200 text-indigo-900'
                     : 'bg-slate-50 border-slate-200/90 text-slate-700'
                 }`}
               >
                 <span>
-                  {t.role === 'HEAD_TEACHER' ? '👑' : t.role === 'ASSISTANT' ? '🧑‍💻' : '📘'} {t.name}
+                  {t.role === 'HEAD_TEACHER'
+                    ? '👑'
+                    : t.role === 'ASSISTANT'
+                    ? '🧑‍💻'
+                    : t.role === 'KIOSK'
+                    ? '📱'
+                    : '📘'}{' '}
+                  {t.name}
                 </span>
                 {t.role === 'ASSISTANT' && (
                   <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-600 text-white">
                     조교
+                  </span>
+                )}
+                {t.role === 'KIOSK' && (
+                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-indigo-600 text-white">
+                    키오스크
                   </span>
                 )}
                 <span className="text-slate-400 font-normal">({t.email})</span>
@@ -955,7 +993,7 @@ export default function AdminDashboard() {
               className="p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-bold text-slate-700"
             >
               {allTeachers
-                .filter((t) => t.role !== 'ASSISTANT')
+                .filter((t) => t.role !== 'ASSISTANT' && t.role !== 'KIOSK')
                 .map((t) => (
                 <option key={t.id} value={t.id}>
                   👨‍🏫 담당: {t.name} 선생님
@@ -2125,7 +2163,7 @@ export default function AdminDashboard() {
                   className="w-full p-3 bg-indigo-50/60 border border-indigo-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500"
                 >
                   {allTeachers
-                    .filter((t) => t.role !== 'ASSISTANT')
+                    .filter((t) => t.role !== 'ASSISTANT' && t.role !== 'KIOSK')
                     .map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.role === 'HEAD_TEACHER' ? '👑' : '👨‍🏫'} {t.name} 선생님

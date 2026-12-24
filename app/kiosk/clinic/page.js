@@ -34,36 +34,46 @@ function isScheduleEligibleForStudent(sched, student) {
   return true;
 }
 
+const KEYPAD_ROWS = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['CLEAR', '0', 'BACK'],
+];
+
 export default function KioskClinicPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [students, setStudents] = useState([]);
+  const [hasActiveSchedules, setHasActiveSchedules] = useState(true);
+
+  // Step 1: 핸드폰 번호 뒷자리 4자리 입력 (이름 일절 미노출)
+  const [pin, setPin] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+
+  // 뒷자리 4자리가 같은 학생이 2명 이상일 때만 표시되는 본인 선택 목록
+  const [matchedStudents, setMatchedStudents] = useState([]);
   const [schedules, setSchedules] = useState([]);
 
-  // Step 1: 이름 선택 | Step 2: 시간 선택 | Step 3: 완료 화면
-  const [selectedStudentId, setSelectedStudentId] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [gradeFilter, setGradeFilter] = useState('ALL'); // 'ALL' | 'HIGH' | 'MIDDLE' | 'ELEMENTARY'
-
-  // Step 2: 선택된 요일 일정 & 요일별 30분 블록 선택
+  // Step 2: 선택된 본인 학생 & 주간 30분 블록 선택
+  const [selectedStudent, setSelectedStudent] = useState(null);
   const [selectedScheduleId, setSelectedScheduleId] = useState('');
   const [draftBlocksBySchedule, setDraftBlocksBySchedule] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
-  // Step 3: 신청 완료 결과 화면
+  // Step 3: 신청 완료 화면
   const [completedResult, setCompletedResult] = useState(null);
   const idleTimerRef = useRef(null);
 
-  const fetchKioskData = useCallback(async (isInitial = false) => {
+  const checkKioskStatus = useCallback(async (isInitial = false) => {
     try {
       if (isInitial) setLoading(true);
       const res = await fetch('/api/clinic/kiosk');
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '조회 실패');
-      setStudents(data.students || []);
-      setSchedules(data.schedules || []);
+      setHasActiveSchedules(Boolean(data.hasActiveSchedules));
     } catch (err) {
-      console.error('Kiosk data load error:', err);
+      console.error('Kiosk status error:', err);
     } finally {
       setLoading(false);
     }
@@ -83,30 +93,35 @@ export default function KioskClinicPage() {
           router.push('/login');
           return;
         }
-        await fetchKioskData(true);
+        await checkKioskStatus(true);
       } catch {
         router.push('/login');
       }
     }
     init();
-  }, [router, fetchKioskData]);
+  }, [router, checkKioskStatus]);
 
   const resetToHome = useCallback(() => {
-    setSelectedStudentId('');
+    setPin('');
+    setLookupError('');
+    setMatchedStudents([]);
+    setSchedules([]);
+    setSelectedStudent(null);
     setSelectedScheduleId('');
     setDraftBlocksBySchedule({});
-    setSearchQuery('');
     setCompletedResult(null);
   }, []);
 
-  // 90초 미입력 시 자동으로 처음 화면(학생 이름 선택)으로 복귀
+  // 90초 미입력 시 자동으로 처음 화면(4자리 번호 입력)으로 복귀
   useEffect(() => {
-    if (!selectedStudentId && !completedResult) return;
+    if (!selectedStudent && matchedStudents.length === 0 && !completedResult && pin.length === 0) {
+      return;
+    }
     const resetIdle = () => {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       idleTimerRef.current = setTimeout(() => {
         resetToHome();
-        fetchKioskData(false);
+        checkKioskStatus(false);
       }, 90000);
     };
     resetIdle();
@@ -117,22 +132,111 @@ export default function KioskClinicPage() {
       window.removeEventListener('pointerdown', resetIdle);
       window.removeEventListener('keydown', resetIdle);
     };
-  }, [selectedStudentId, completedResult, resetToHome, fetchKioskData]);
+  }, [selectedStudent, matchedStudents.length, completedResult, pin.length, resetToHome, checkKioskStatus]);
 
-  // 완료 화면 4초 후 자동 복귀
+  // 완료 화면 4.5초 후 자동 복귀
   useEffect(() => {
     if (!completedResult) return;
     const t = setTimeout(() => {
       resetToHome();
-      fetchKioskData(false);
+      checkKioskStatus(false);
     }, 4500);
     return () => clearTimeout(t);
-  }, [completedResult, resetToHome, fetchKioskData]);
+  }, [completedResult, resetToHome, checkKioskStatus]);
 
-  const selectedStudent = useMemo(
-    () => students.find((s) => s.id === selectedStudentId) || null,
-    [students, selectedStudentId]
+  const enterStudentBooking = useCallback((st, allScheds) => {
+    setSelectedStudent(st);
+    setDraftBlocksBySchedule({});
+    const firstEligible = (allScheds || []).find((s) => isScheduleEligibleForStudent(s, st));
+    setSelectedScheduleId(firstEligible?.id || '');
+  }, []);
+
+  const lookupByPin = useCallback(
+    async (fourDigits) => {
+      try {
+        setLookupLoading(true);
+        setLookupError('');
+        const res = await fetch(`/api/clinic/kiosk?pin=${encodeURIComponent(fourDigits)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '조회 실패');
+
+        setHasActiveSchedules(Boolean(data.hasActiveSchedules));
+        const matches = data.matches || [];
+        const fetchedSchedules = data.schedules || [];
+
+        if (matches.length === 0) {
+          setLookupError(
+            '일치하는 학생을 찾을 수 없습니다.\n본인 핸드폰 번호 뒷자리 4자리를 다시 확인해 주세요.'
+          );
+          setPin('');
+          return;
+        }
+
+        setSchedules(fetchedSchedules);
+        if (matches.length === 1) {
+          setMatchedStudents([]);
+          enterStudentBooking(matches[0], fetchedSchedules);
+        } else {
+          // 뒷자리 4자리가 같은 학생이 2명 이상일 때만 해당 학생들만 보여줌
+          setMatchedStudents(matches);
+        }
+      } catch (err) {
+        setLookupError(err.message || '조회 중 오류가 발생했습니다.');
+        setPin('');
+      } finally {
+        setLookupLoading(false);
+      }
+    },
+    [enterStudentBooking]
   );
+
+  const handleKeypadPress = useCallback(
+    (key) => {
+      if (lookupLoading) return;
+      setLookupError('');
+
+      if (key === 'CLEAR') {
+        setPin('');
+        return;
+      }
+      if (key === 'BACK') {
+        setPin((prev) => prev.slice(0, -1));
+        return;
+      }
+      if (!/^\d$/.test(key)) return;
+
+      setPin((prev) => {
+        if (prev.length >= 4) return prev;
+        const next = prev + key;
+        if (next.length === 4) {
+          lookupByPin(next);
+        }
+        return next;
+      });
+    },
+    [lookupLoading, lookupByPin]
+  );
+
+  // 키보드 숫자 입력도 지원 (태블릿 블루투스 키보드/PC 테스트용)
+  useEffect(() => {
+    if (selectedStudent || matchedStudents.length > 0 || completedResult || !hasActiveSchedules) {
+      return;
+    }
+    const onKeyDown = (e) => {
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        handleKeypadPress(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleKeypadPress('BACK');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        handleKeypadPress('CLEAR');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedStudent, matchedStudents.length, completedResult, hasActiveSchedules, handleKeypadPress]);
 
   // 선택된 학생이 신청 가능한 일정만 필터링
   const eligibleSchedules = useMemo(() => {
@@ -219,26 +323,6 @@ export default function KioskClinicPage() {
     };
   }, [currentWeekGroup, selectedStudent, draftBlocksBySchedule]);
 
-  const filteredStudents = useMemo(() => {
-    return students.filter((s) => {
-      if (gradeFilter !== 'ALL' && s.school_level !== gradeFilter) return false;
-      if (searchQuery.trim()) {
-        const kw = searchQuery.trim().toLowerCase();
-        const nameMatch = (s.name || '').toLowerCase().includes(kw);
-        const classMatch = (s.class_names || []).some((c) => c.toLowerCase().includes(kw));
-        if (!nameMatch && !classMatch) return false;
-      }
-      return true;
-    });
-  }, [students, gradeFilter, searchQuery]);
-
-  const handleSelectStudent = (st) => {
-    setSelectedStudentId(st.id);
-    setDraftBlocksBySchedule({});
-    const firstEligible = schedules.find((s) => isScheduleEligibleForStudent(s, st));
-    setSelectedScheduleId(firstEligible?.id || '');
-  };
-
   const handleToggleBlock = (scheduleId, startTime, isFull) => {
     if (isFull) return;
     setDraftBlocksBySchedule((prev) => {
@@ -304,6 +388,8 @@ export default function KioskClinicPage() {
     );
   }
 
+  const isInSubStep = Boolean(selectedStudent || matchedStudents.length > 0);
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-indigo-50/60 via-slate-50 to-white text-slate-900 select-none pb-10">
       {/* 상단 심플 키오스크 헤더 (다른 메뉴 일절 없음) */}
@@ -318,13 +404,13 @@ export default function KioskClinicPage() {
                 품수학 클리닉 신청
               </h1>
               <p className="text-xs font-bold text-slate-500">
-                이름을 선택하고 이번 주 클리닉 시간(주 2시간 이상)을 터치해 신청하세요.
+                본인 핸드폰 번호 뒷자리 4자리를 입력해 클리닉을 신청하세요.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {selectedStudent && !completedResult && (
+            {isInSubStep && !completedResult && (
               <button
                 type="button"
                 onClick={resetToHome}
@@ -335,7 +421,7 @@ export default function KioskClinicPage() {
             )}
             <button
               type="button"
-              onClick={() => fetchKioskData(false)}
+              onClick={() => checkKioskStatus(false)}
               className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 hover:bg-slate-100 text-slate-500 border border-slate-200 cursor-pointer"
               title="최신 일정 새로고침"
             >
@@ -377,7 +463,7 @@ export default function KioskClinicPage() {
               type="button"
               onClick={() => {
                 resetToHome();
-                fetchKioskData(false);
+                checkKioskStatus(false);
               }}
               className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-base shadow-md transition cursor-pointer"
             >
@@ -385,77 +471,138 @@ export default function KioskClinicPage() {
             </button>
             <p className="text-xs font-bold text-slate-400">잠시 후 자동으로 처음 화면으로 돌아갑니다...</p>
           </div>
+        ) : !selectedStudent && matchedStudents.length > 0 ? (
+          /* Step 1-B: 번호 뒷자리 4자리가 같은 학생이 2명 이상일 때 본인만 선택 */
+          <div className="max-w-xl mx-auto mt-8 bg-white rounded-3xl border-2 border-indigo-200 shadow-lg p-7 sm:p-9 space-y-6 text-center">
+            <div className="space-y-1.5">
+              <span className="inline-block text-xs font-black px-3 py-1 rounded-full bg-indigo-50 text-indigo-700">
+                뒷자리 {pin}
+              </span>
+              <h2 className="text-2xl font-black text-slate-900">본인 이름을 선택해 주세요</h2>
+              <p className="text-sm font-bold text-slate-500">
+                같은 번호 뒷자리를 사용하는 학생이 {matchedStudents.length}명 있습니다.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {matchedStudents.map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => enterStudentBooking(st, schedules)}
+                  className="bg-indigo-50/50 hover:bg-indigo-600 hover:text-white border-2 border-indigo-200 hover:border-indigo-600 rounded-2xl p-5 text-center transition active:scale-95 cursor-pointer group space-y-1.5"
+                >
+                  <div className="text-2xl font-black text-slate-900 group-hover:text-white">
+                    {st.name}
+                  </div>
+                  <div className="text-xs font-extrabold text-indigo-700 group-hover:text-indigo-100">
+                    {[st.grade_label, (st.class_names || []).join(', ')].filter(Boolean).join(' · ') || '품수학'}
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={resetToHome}
+              className="px-6 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-sm cursor-pointer"
+            >
+              ← 번호 다시 입력하기
+            </button>
+          </div>
         ) : !selectedStudent ? (
-          /* Step 1: 학생 이름 선택 화면 */
-          <div className="space-y-5">
-            {schedules.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-14 text-center space-y-2">
+          /* Step 1: 대형 4자리 핸드폰 번호 뒷자리 입력 키패드 (학생 이름 일절 미노출) */
+          <div className="max-w-md mx-auto pt-2 sm:pt-4">
+            {!hasActiveSchedules ? (
+              <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-14 text-center space-y-2 mt-8">
                 <div className="text-5xl">📅</div>
                 <p className="text-lg font-black text-slate-800">현재 열려있는 클리닉 일정이 없습니다.</p>
-                <p className="text-sm font-bold text-slate-500">선생님이 클리닉 일정을 개설하면 바로 신청할 수 있습니다.</p>
+                <p className="text-sm font-bold text-slate-500">
+                  선생님이 클리닉 일정을 개설하면 바로 신청할 수 있습니다.
+                </p>
               </div>
             ) : (
-              <>
-                <div className="bg-white rounded-3xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="🔍 본인 이름을 입력하세요 (예: 김서연)"
-                      className="flex-1 bg-slate-50 border-2 border-slate-200 focus:border-indigo-500 focus:bg-white rounded-2xl px-4 py-3 text-base font-black text-slate-900 focus:outline-hidden"
-                    />
-                    <div className="inline-flex bg-slate-100 p-1 rounded-2xl border border-slate-200 shrink-0">
-                      {[
-                        { key: 'ALL', label: '전체' },
-                        { key: 'HIGH', label: '고등' },
-                        { key: 'MIDDLE', label: '중등' },
-                        { key: 'ELEMENTARY', label: '초등' },
-                      ].map((tab) => (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          onClick={() => setGradeFilter(tab.key)}
-                          className={`px-4 py-2 rounded-xl text-sm font-black transition cursor-pointer ${
-                            gradeFilter === tab.key
-                              ? 'bg-indigo-600 text-white shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-lg p-6 sm:p-8 space-y-6">
+                <div className="text-center space-y-1.5">
+                  <p className="text-xs font-black tracking-wide text-indigo-600 uppercase">
+                    CLINIC KIOSK
+                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+                    핸드폰 번호 뒷자리 4자리
+                  </h2>
+                  <p className="text-sm font-bold text-slate-500">
+                    본인 휴대폰 번호 마지막 4자리를 눌러주세요
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-                  {filteredStudents.map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => handleSelectStudent(st)}
-                      className="bg-white hover:bg-indigo-50 border-2 border-slate-200 hover:border-indigo-400 rounded-2xl p-4 text-left shadow-2xs transition active:scale-95 cursor-pointer flex flex-col justify-between gap-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-lg font-black text-slate-900">{st.name}</span>
-                        {st.grade_label && (
-                          <span className="text-xs font-extrabold px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100">
-                            {st.grade_label}
-                          </span>
-                        )}
+                {/* 초대형 4자리 숫자 표시 칸 */}
+                <div className="grid grid-cols-4 gap-3 sm:gap-4 px-1">
+                  {[0, 1, 2, 3].map((idx) => {
+                    const digit = pin[idx] || '';
+                    const isCurrent = pin.length === idx && !lookupLoading;
+                    return (
+                      <div
+                        key={idx}
+                        className={`h-20 sm:h-24 rounded-2xl border-2 flex items-center justify-center text-4xl sm:text-5xl font-black tabular-nums transition ${
+                          digit
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-md'
+                            : isCurrent
+                            ? 'bg-indigo-50/70 text-indigo-600 border-indigo-400 ring-4 ring-indigo-100'
+                            : 'bg-slate-50 text-slate-300 border-slate-200'
+                        }`}
+                      >
+                        {digit || '•'}
                       </div>
-                      <span className="text-xs font-bold text-slate-400 truncate">
-                        {(st.class_names || []).join(', ') || '품수학'}
-                      </span>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
-              </>
+
+                {/* 상태/에러 안내 */}
+                <div className="min-h-[2.5rem] flex items-center justify-center text-center">
+                  {lookupLoading ? (
+                    <p className="text-sm font-black text-indigo-600 animate-pulse">
+                      학생 정보를 확인하는 중입니다...
+                    </p>
+                  ) : lookupError ? (
+                    <p className="text-xs sm:text-sm font-black text-rose-600 whitespace-pre-line bg-rose-50 border border-rose-200 rounded-xl px-4 py-2 w-full">
+                      {lookupError}
+                    </p>
+                  ) : (
+                    <p className="text-xs font-bold text-slate-400">
+                      4자리를 모두 누르면 자동으로 본인 신청 화면으로 이동합니다.
+                    </p>
+                  )}
+                </div>
+
+                {/* 초대형 3×4 숫자 터치 키패드 */}
+                <div className="grid grid-cols-3 gap-3 sm:gap-3.5">
+                  {KEYPAD_ROWS.flat().map((key) => {
+                    const isClear = key === 'CLEAR';
+                    const isBack = key === 'BACK';
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        disabled={lookupLoading}
+                        onClick={() => handleKeypadPress(key)}
+                        className={`h-20 sm:h-24 rounded-2xl font-black transition active:scale-95 cursor-pointer flex items-center justify-center shadow-xs border-2 ${
+                          isClear
+                            ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600 text-base sm:text-lg'
+                            : isBack
+                            ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-600 text-2xl sm:text-3xl'
+                            : 'bg-white hover:bg-indigo-50 border-slate-200 hover:border-indigo-400 text-slate-900 text-3xl sm:text-4xl tabular-nums'
+                        }`}
+                      >
+                        {isClear ? '지움' : isBack ? '⌫' : key}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
         ) : (
-          /* Step 2: 선택된 학생의 주간 클리닉 시간 선택 화면 */
+          /* Step 2: 선택된 본인의 주간 클리닉 시간 선택 화면 */
           <div className="space-y-4">
             {/* 학생 헤더 + 주간 2시간 필수 진행 바 */}
             <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-xs space-y-3.5">

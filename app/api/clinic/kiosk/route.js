@@ -35,7 +35,18 @@ function isScheduleEligibleForStudent(sched, studentMeta) {
   return true;
 }
 
-// GET /api/clinic/kiosk — 로비 태블릿 키오스크 전용: 재원생 최소 명단 + 열려있는 클리닉 일정 조회
+function digitsOnly(phone) {
+  return String(phone || '').replace(/\D/g, '');
+}
+
+function getLast4Digits(phone) {
+  const d = digitsOnly(phone);
+  return d.length >= 4 ? d.slice(-4) : '';
+}
+
+// GET /api/clinic/kiosk
+// - ?pin=1234 없음: 열려있는 클리닉 일정 존재 여부만 반환 (학생 명단 일절 미노출)
+// - ?pin=1234 있음: 본인 핸드폰 번호 뒷자리 4자리(미등록 시 학부모 번호 뒷자리 보조)가 일치하는 학생과 해당 학생의 신청 가능 일정만 반환
 export async function GET(req) {
   const { error } = requireRole(req, ['KIOSK', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
@@ -43,20 +54,16 @@ export async function GET(req) {
   try {
     const db = getSupabaseAdmin(req);
     const { todayStr } = getNowKSTDateAndTime();
+    const { searchParams } = new URL(req.url);
+    const pin = String(searchParams.get('pin') || '').trim();
 
-    const [schedRes, studentsRes, classesRes, csRes, scoreStore] = await Promise.all([
-      db
-        .from('clinic_schedules')
-        .select('*')
-        .eq('is_active', true)
-        .gte('date', todayStr)
-        .order('date', { ascending: true })
-        .order('start_time', { ascending: true }),
-      db.from('users').select('id, name, teacher_id').eq('role', 'STUDENT'),
-      db.from('classes').select('id, name, teacher_id'),
-      db.from('class_students').select('student_id, class_id'),
-      loadScoreStore(db).catch(() => ({ studentProfiles: {} })),
-    ]);
+    const schedRes = await db
+      .from('clinic_schedules')
+      .select('*')
+      .eq('is_active', true)
+      .gte('date', todayStr)
+      .order('date', { ascending: true })
+      .order('start_time', { ascending: true });
 
     if (schedRes.error) {
       return NextResponse.json({ error: schedRes.error.message }, { status: 500 });
@@ -66,15 +73,27 @@ export async function GET(req) {
       .map((s) => normalizeClinicSchedule(s))
       .filter((s) => isClinicScheduleActiveAndUpcoming(s));
 
-    const scheduleIds = activeSchedules.map((s) => s.id);
-    let allBookings = [];
-    if (scheduleIds.length > 0) {
-      const { data: bRows } = await db
-        .from('clinic_bookings')
-        .select('id, schedule_id, student_id, start_time, end_time, status')
-        .in('schedule_id', scheduleIds);
-      allBookings = (bRows || []).filter((b) => b.status !== 'CANCELLED');
+    // pin 파라미터가 없으면 일정 오픈 여부만 반환 (개인정보·명단 노출 0)
+    if (!pin) {
+      return NextResponse.json({
+        hasActiveSchedules: activeSchedules.length > 0,
+        activeScheduleCount: activeSchedules.length,
+      });
     }
+
+    if (!/^\d{4}$/.test(pin)) {
+      return NextResponse.json(
+        { error: '핸드폰 번호 뒷자리 4자리 숫자를 입력해 주세요.' },
+        { status: 400 }
+      );
+    }
+
+    const [studentsRes, classesRes, csRes, scoreStore] = await Promise.all([
+      db.from('users').select('id, name, teacher_id, parent_phone').eq('role', 'STUDENT'),
+      db.from('classes').select('id, name, teacher_id'),
+      db.from('class_students').select('student_id, class_id'),
+      loadScoreStore(db).catch(() => ({ studentProfiles: {} })),
+    ]);
 
     const classMap = new Map((classesRes.data || []).map((c) => [String(c.id), c]));
     const studentClassesMap = new Map();
@@ -86,11 +105,18 @@ export async function GET(req) {
       studentClassesMap.get(sid).push(cls);
     });
 
-    const enrichedStudents = enrichStudentsWithProfiles(
+    const activeStudents = enrichStudentsWithProfiles(
       studentsRes.data || [],
       scoreStore?.studentProfiles || {}
-    )
-      .filter((s) => !s.is_withdrawn && !s.is_deleted)
+    ).filter((s) => !s.is_withdrawn && !s.is_deleted);
+
+    // 본인 핸드폰 번호 뒷자리 4자리 일치 우선 (본인 번호가 비어있는 학생에 한해 학부모 번호 뒷자리 보조 매칭)
+    const matchedStudents = activeStudents
+      .filter((s) => {
+        const studentLast4 = getLast4Digits(s.student_phone);
+        if (studentLast4) return studentLast4 === pin;
+        return getLast4Digits(s.parent_phone) === pin;
+      })
       .map((s) => {
         const myClasses = studentClassesMap.get(String(s.id)) || [];
         const teacherIds = [
@@ -108,7 +134,26 @@ export async function GET(req) {
       })
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
 
-    // 각 일정의 기본 intervals(전체 예약 기준 잔여석)와 학생별 예약 맵 구성
+    if (matchedStudents.length === 0) {
+      return NextResponse.json({
+        hasActiveSchedules: activeSchedules.length > 0,
+        matches: [],
+        schedules: [],
+      });
+    }
+
+    const matchedIdSet = new Set(matchedStudents.map((s) => String(s.id)));
+    const scheduleIds = activeSchedules.map((s) => s.id);
+    let allBookings = [];
+    if (scheduleIds.length > 0) {
+      const { data: bRows } = await db
+        .from('clinic_bookings')
+        .select('id, schedule_id, student_id, start_time, end_time, status')
+        .in('schedule_id', scheduleIds);
+      allBookings = (bRows || []).filter((b) => b.status !== 'CANCELLED');
+    }
+
+    // 일치한 학생(들)에게 해당하는 일정과 본인 예약 내역만 포함
     const schedulesPayload = activeSchedules.map((sched) => {
       const schedBookings = allBookings.filter((b) => b.schedule_id === sched.id);
       const intervals = generateIntervalsWithAvailability(
@@ -120,6 +165,7 @@ export async function GET(req) {
       );
       const bookingsByStudent = {};
       schedBookings.forEach((b) => {
+        if (!matchedIdSet.has(String(b.student_id))) return;
         if (!bookingsByStudent[b.student_id]) bookingsByStudent[b.student_id] = [];
         bookingsByStudent[b.student_id].push({
           id: b.id,
@@ -148,7 +194,8 @@ export async function GET(req) {
     });
 
     return NextResponse.json({
-      students: enrichedStudents,
+      hasActiveSchedules: activeSchedules.length > 0,
+      matches: matchedStudents,
       schedules: schedulesPayload,
     });
   } catch (err) {

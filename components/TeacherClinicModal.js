@@ -41,6 +41,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
 
   // 뷰 모드 (타임테이블 뷰 vs 명단 테이블 뷰)
   const [viewMode, setViewMode] = useState('TIMELINE'); // 'TIMELINE' | 'LIST'
+  // 개설자 필터: 기본은 본인 클리닉만 표시 (원장/관리자는 전체 선생님 클리닉 토글 가능)
+  const [scheduleOwnerFilter, setScheduleOwnerFilter] = useState('MINE'); // 'MINE' | 'ALL'
+  const cacheKey = `clinic_schedules_teacher_${user?.id || 'anon'}`;
 
   // 신규 일정 생성 폼 상태 ('WEEKLY' 주간 일괄 개설 | 'SINGLE' 하루 지정 개설)
   const [createMode, setCreateMode] = useState('WEEKLY');
@@ -144,13 +147,22 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       }
 
       setTableNotCreated(false);
-      setSchedules(data.schedules || []);
-      setClientCache('clinic_schedules_teacher', data);
+      const fetchedList = data.schedules || [];
+      setSchedules(fetchedList);
+      setClientCache(cacheKey, data);
 
-      if (data.schedules && data.schedules.length > 0) {
-        if (!selectedScheduleId || !data.schedules.some((s) => s.id === selectedScheduleId)) {
-          setSelectedScheduleId(data.schedules[0].id);
+      const myList = fetchedList.filter(
+        (s) => !s.teacher_id || String(s.teacher_id) === String(user?.id) || s.target_type === 'ALL'
+      );
+      const preferredList = scheduleOwnerFilter === 'MINE' && myList.length > 0 ? myList : fetchedList;
+
+      if (preferredList.length > 0) {
+        if (!selectedScheduleId || !preferredList.some((s) => s.id === selectedScheduleId)) {
+          setSelectedScheduleId(preferredList[0].id);
         }
+      } else if (fetchedList.length > 0) {
+        setScheduleOwnerFilter('ALL');
+        setSelectedScheduleId(fetchedList[0].id);
       } else {
         setSelectedScheduleId(null);
         setActiveTab('CREATE');
@@ -163,23 +175,44 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
   };
 
   useEffect(() => {
-    // ⚡ 캐시가 있다면 모달을 열자마자 0초 만에 이전 시간표를 즉시 표시!
-    const cached = getClientCache('clinic_schedules_teacher');
+    // ⚡ 캐시가 있다면 모달을 열자마자 0초 만에 이전 시간표를 즉시 표시! (계정별 캐시 분리)
+    const cached = getClientCache(cacheKey);
     if (cached && Array.isArray(cached.schedules) && cached.schedules.length > 0) {
       setSchedules(cached.schedules);
-      setSelectedScheduleId(cached.schedules[0].id);
+      const myCached = cached.schedules.filter(
+        (s) => !s.teacher_id || String(s.teacher_id) === String(user?.id) || s.target_type === 'ALL'
+      );
+      setSelectedScheduleId((myCached[0] || cached.schedules[0]).id);
       setLoading(false);
       // 백그라운드 최신 동기화
       fetchClinicData(false);
     } else {
       fetchClinicData(true);
     }
-  }, []);
+  }, [cacheKey]);
+
+  const currentUserId = user?.id ? String(user.id) : '';
+  const isDirectorOrAdmin = user?.role === 'HEAD_TEACHER' || user?.role === 'ADMIN';
+  const hasOtherTeacherSchedules = useMemo(
+    () =>
+      schedules.some(
+        (s) => s.teacher_id && String(s.teacher_id) !== currentUserId && s.target_type !== 'ALL'
+      ),
+    [schedules, currentUserId]
+  );
+
+  // 현재 필터(내 클리닉만 vs 전체 선생님 클리닉)에 따라 보여줄 일정 목록
+  const visibleSchedules = useMemo(() => {
+    if (scheduleOwnerFilter === 'ALL') return schedules;
+    return schedules.filter(
+      (s) => !s.teacher_id || String(s.teacher_id) === currentUserId || s.target_type === 'ALL'
+    );
+  }, [schedules, scheduleOwnerFilter, currentUserId]);
 
   // 현재 선택된 일정
   const currentSchedule = useMemo(() => {
-    return schedules.find((s) => s.id === selectedScheduleId) || schedules[0] || null;
-  }, [schedules, selectedScheduleId]);
+    return visibleSchedules.find((s) => s.id === selectedScheduleId) || visibleSchedules[0] || null;
+  }, [visibleSchedules, selectedScheduleId]);
 
   // 🎯 현재 일정의 대상 학생 목록 계산 (가나다 순 정렬)
   const scheduleTargetStudents = useMemo(() => {
@@ -225,12 +258,30 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       } else {
         list = students.filter((s) => classIds.includes(s.class_id));
       }
+    } else if (type === 'TEACHER_STUDENTS' && currentSchedule.teacher_id) {
+      const ownerId = String(currentSchedule.teacher_id);
+      const ownerClassIds = new Set(
+        (classes || [])
+          .filter((c) => c.teacher_id && String(c.teacher_id) === ownerId)
+          .map((c) => String(c.id))
+      );
+      const studentIdsInOwnerClasses = new Set(
+        (classStudents || [])
+          .filter((cs) => ownerClassIds.has(String(cs.class_id)))
+          .map((cs) => String(cs.student_id))
+      );
+      list = students.filter(
+        (s) =>
+          (s.teacher_id && String(s.teacher_id) === ownerId) ||
+          studentIdsInOwnerClasses.has(String(s.id)) ||
+          (s.class_id && ownerClassIds.has(String(s.class_id)))
+      );
     } else {
       list = students;
     }
 
     return [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
-  }, [currentSchedule, students, classStudents]);
+  }, [currentSchedule, students, classes, classStudents]);
 
   // 🎯 현재 유효 예약이 있는 고유 학생 ID Set
   const bookedStudentIdSet = useMemo(() => {
@@ -528,7 +579,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
         };
       });
       // 캐시도 동시 동기화
-      setClientCache('clinic_schedules_teacher', { schedules: nextSchedules });
+      setClientCache(cacheKey, { schedules: nextSchedules });
       return nextSchedules;
     });
   };
@@ -1270,26 +1321,93 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                 </div>
               ) : (
                 <>
+                  {/* 원장/관리자: 내 클리닉만 vs 전체 선생님 클리닉 전환 토글 */}
+                  {isDirectorOrAdmin && hasOtherTeacherSchedules && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScheduleOwnerFilter('MINE');
+                            const firstMine = schedules.find(
+                              (s) =>
+                                !s.teacher_id ||
+                                String(s.teacher_id) === String(user?.id) ||
+                                s.target_type === 'ALL'
+                            );
+                            if (firstMine) setSelectedScheduleId(firstMine.id);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                            scheduleOwnerFilter === 'MINE'
+                              ? 'bg-indigo-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          👤 내 클리닉만 ({
+                            schedules.filter(
+                              (s) =>
+                                !s.teacher_id ||
+                                String(s.teacher_id) === String(user?.id) ||
+                                s.target_type === 'ALL'
+                            ).length
+                          })
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScheduleOwnerFilter('ALL');
+                            if (schedules[0]) setSelectedScheduleId(schedules[0].id);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                            scheduleOwnerFilter === 'ALL'
+                              ? 'bg-indigo-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          🏫 전체 선생님 클리닉 ({schedules.length})
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* 날짜 선택 칩 리스트 */}
+                  {visibleSchedules.length === 0 ? (
+                    <div className="py-12 text-center space-y-3 bg-slate-50 rounded-3xl border border-dashed border-slate-300">
+                      <div className="text-3xl">📅</div>
+                      <p className="text-sm font-bold text-slate-600">
+                        내가 개설한 클리닉 일정이 아직 없습니다.
+                      </p>
+                      <button
+                        onClick={() => setActiveTab('CREATE')}
+                        className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2 rounded-xl shadow-xs transition cursor-pointer"
+                      >
+                        + 새 클리닉 일정 개설하기
+                      </button>
+                    </div>
+                  ) : (
                   <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                    {schedules.map((s) => {
+                    {visibleSchedules.map((s) => {
                       const uniqueCount = new Set(
                         (s.bookings || []).filter((b) => b.status !== 'CANCELLED').map((b) => b.student_id)
                       ).size;
+                      const isActiveChip = currentSchedule?.id === s.id;
                       return (
                         <button
                           key={s.id}
                           onClick={() => setSelectedScheduleId(s.id)}
-                          className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition flex items-center gap-1.5 ${
-                            selectedScheduleId === s.id
+                          className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
+                            isActiveChip
                               ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
                               : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
                           }`}
                         >
                           <span>📅</span>
-                          <span>{s.date} ({s.title})</span>
+                          <span>
+                            {s.date} ({s.title})
+                            {scheduleOwnerFilter === 'ALL' && s.teacher_name ? ` · ${s.teacher_name}` : ''}
+                          </span>
                           <span className={`text-[10px] px-1.5 py-0.2 rounded-md ${
-                            selectedScheduleId === s.id
+                            isActiveChip
                               ? 'bg-indigo-800 text-white'
                               : 'bg-white text-slate-600'
                           }`}>
@@ -1302,6 +1420,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                       );
                     })}
                   </div>
+                  )}
 
                   {currentSchedule && (
                     <div className="bg-slate-50/80 rounded-3xl p-4 sm:p-5 border border-slate-200 space-y-4">
@@ -1323,9 +1442,16 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                             }`}>
                               {currentSchedule.max_capacity ? `👤 타임당 최대 ${currentSchedule.max_capacity}명` : '👥 무제한 수용'}
                             </span>
+                            {currentSchedule.teacher_name && (
+                              <span className="text-xs bg-slate-100 text-slate-700 font-extrabold px-2.5 py-0.5 rounded-lg border border-slate-200">
+                                👨‍🏫 개설: {currentSchedule.teacher_name}
+                              </span>
+                            )}
                             <span className="text-xs bg-purple-50 text-purple-800 font-extrabold px-2.5 py-0.5 rounded-lg border border-purple-200">
                               🎯 대상:{' '}
-                              {currentSchedule.target_type === 'CLASS'
+                              {currentSchedule.target_type === 'ALL'
+                                ? '학원 전체 원생'
+                                : currentSchedule.target_type === 'CLASS'
                                 ? `반 (${
                                     Array.isArray(currentSchedule.target_class_ids) && currentSchedule.target_class_ids.length > 0
                                       ? currentSchedule.target_class_ids

@@ -4,6 +4,9 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
 
 function filterVisiblePosts(posts, user, myClassIds, myTeacherIds = []) {
+  const myClassSet = new Set(myClassIds.map(String));
+  const myTeacherSet = new Set(myTeacherIds.map(String));
+
   return posts.filter((p) => {
     try {
       const m = JSON.parse(p.content || '{}');
@@ -11,14 +14,25 @@ function filterVisiblePosts(posts, user, myClassIds, myTeacherIds = []) {
     } catch (e) {
       // ignore parse error, treat as normal post
     }
-    if (p.class_id !== null && !myClassIds.includes(p.class_id)) return false;
+    if (p.class_id !== null && !myClassSet.has(String(p.class_id))) return false;
     // 학생인 경우: class_id가 null(내 담당반 전체)인 글은 본인의 담당 선생님(또는 원장/관리자)이 작성한 글만 표시
     if (user.role === 'STUDENT' && p.class_id === null) {
       const authorRole = p.users?.role;
       if (authorRole === 'HEAD_TEACHER' || authorRole === 'ADMIN') {
         return true;
       }
-      if (myTeacherIds.length > 0 && !myTeacherIds.includes(p.author_id)) {
+      if (!myTeacherSet.has(String(p.author_id))) {
+        return false;
+      }
+    }
+    // 일반 교사인 경우: class_id가 null인 글도 본인 작성 또는 원장/관리자 글만 표시 (다른 강사 글 차단)
+    if (user.role === 'TEACHER' && p.class_id === null) {
+      const authorRole = p.users?.role;
+      if (
+        String(p.author_id) !== String(user.id) &&
+        authorRole !== 'HEAD_TEACHER' &&
+        authorRole !== 'ADMIN'
+      ) {
         return false;
       }
     }
@@ -31,7 +45,7 @@ const LEGACY_NOTICE_MIGRATION_CUTOFF = '2026-12-22T02:00:00.000Z';
 
 // GET /api/board — 게시글 + 반/학생/읽음확인 초기 데이터 일괄 조회 (역할별로 범위 제한)
 export async function GET(req) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const db = getSupabaseAdmin(req);
@@ -49,7 +63,7 @@ export async function GET(req) {
   }
 
   // 서로 의존관계가 없는 조회는 병렬로 실행하고 필요한 컬럼만 한정하여 지연을 대폭 단축
-  const [classesRes, csRes, postsRes, confirmRes, studentsRes] = await Promise.all([
+  const [classesRes, csRes, postsRes, confirmRes, studentsRes, studentSelfRes] = await Promise.all([
     db.from('classes').select('id, name, teacher_id'),
     db.from('class_students').select('class_id, student_id'),
     db
@@ -58,7 +72,8 @@ export async function GET(req) {
       .order('created_at', { ascending: false })
       .limit(80),
     db.from('post_confirmations').select('post_id, student_id, created_at'),
-    isStudent ? Promise.resolve({ data: [] }) : db.from('users').select('id, name, email').eq('role', 'STUDENT'),
+    isStudent ? Promise.resolve({ data: [] }) : db.from('users').select('id, name, email, teacher_id').eq('role', 'STUDENT'),
+    isStudent ? db.from('users').select('teacher_id').eq('id', user.id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
 
   if (postsRes.error) return NextResponse.json({ error: postsRes.error.message }, { status: 500 });
@@ -72,25 +87,47 @@ export async function GET(req) {
   let allStudents = [];
 
   if (isStudent) {
-    myClassIds = classStudents.filter((cs) => cs.student_id === user.id).map((cs) => cs.class_id);
-    myClasses = allClasses.filter((c) => myClassIds.includes(c.id));
-    myTeacherIds = Array.from(new Set(myClasses.map((c) => c.teacher_id).filter(Boolean)));
+    myClassIds = classStudents.filter((cs) => String(cs.student_id) === String(user.id)).map((cs) => cs.class_id);
+    const myClassSet = new Set(myClassIds.map(String));
+    myClasses = allClasses.filter((c) => myClassSet.has(String(c.id)));
+    const directTeacherId = studentSelfRes?.data?.teacher_id || null;
+    myTeacherIds = Array.from(
+      new Set([directTeacherId, ...myClasses.map((c) => c.teacher_id)].filter(Boolean).map(String))
+    );
   } else {
-    myClasses = allClasses.filter((c) => c.teacher_id === user.id);
+    myClasses = allClasses.filter((c) => String(c.teacher_id) === String(user.id));
     myClassIds = myClasses.map((c) => c.id);
-    allStudents = (studentsRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+    if (user.role === 'TEACHER') {
+      const myClassSet = new Set(myClassIds.map(String));
+      const myStudentIds = new Set(
+        classStudents
+          .filter((cs) => myClassSet.has(String(cs.class_id)))
+          .map((cs) => String(cs.student_id))
+      );
+      allStudents = (studentsRes.data || [])
+        .filter((s) => myStudentIds.has(String(s.id)) || String(s.teacher_id) === String(user.id))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+    } else {
+      allStudents = (studentsRes.data || []).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+    }
   }
 
   const visiblePosts = filterVisiblePosts(postsRes.data || [], user, myClassIds, myTeacherIds);
   const visiblePostIds = new Set(visiblePosts.map((p) => p.id));
   const confirmations = (confirmRes.data || []).filter((c) => visiblePostIds.has(c.post_id));
 
+  const isTeacherOnly = user.role === 'TEACHER';
+  const myClassSet = new Set(myClassIds.map(String));
+
   return NextResponse.json({
     posts: visiblePosts,
-    classes: isStudent ? myClasses : allClasses,
+    classes: isStudent || isTeacherOnly ? myClasses : allClasses,
     myClasses,
     myClassIds,
-    classStudents: isStudent ? classStudents.filter((cs) => myClassIds.includes(cs.class_id)) : classStudents,
+    classStudents:
+      isStudent || isTeacherOnly
+        ? classStudents.filter((cs) => myClassSet.has(String(cs.class_id)))
+        : classStudents,
     allStudents,
     confirmations,
   });
@@ -98,7 +135,7 @@ export async function GET(req) {
 
 // POST /api/board — 게시글 생성 (교사/원장만 가능)
 export async function POST(req) {
-  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER']);
+  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const body = await req.json();
@@ -109,6 +146,14 @@ export async function POST(req) {
   }
 
   const db = getSupabaseAdmin(req);
+
+  // 일반 강사는 본인 담당 반에만 게시글 작성 가능
+  if (user.role === 'TEACHER' && classId) {
+    const { data: cls } = await db.from('classes').select('teacher_id').eq('id', classId).maybeSingle();
+    if (!cls || String(cls.teacher_id) !== String(user.id)) {
+      return NextResponse.json({ error: '본인 담당 반에만 게시글을 등록할 수 있습니다.' }, { status: 403 });
+    }
+  }
 
   const postData = {
     title: title.trim(),

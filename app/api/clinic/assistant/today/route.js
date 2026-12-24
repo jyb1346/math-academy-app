@@ -19,12 +19,18 @@ export async function GET(req) {
     const db = getSupabaseAdmin(req);
     const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
 
-    // 1. 오늘 날짜(KST) 클리닉 일정만 조회
-    const { data: rawSchedules, error: schedErr } = await db
+    // 1. 오늘 날짜(KST) 클리닉 일정만 조회 (일반 강사는 본인 개설 일정만, 조교/원장/관리자는 전체)
+    let schedQuery = db
       .from('clinic_schedules')
       .select('*')
       .eq('date', todayStr)
       .order('start_time', { ascending: true });
+
+    if (user.role === 'TEACHER') {
+      schedQuery = schedQuery.eq('teacher_id', user.id);
+    }
+
+    const { data: rawSchedules, error: schedErr } = await schedQuery;
 
     if (schedErr) {
       return NextResponse.json({ error: schedErr.message }, { status: 500 });

@@ -14,18 +14,29 @@ export async function POST(req) {
   const db = getSupabaseAdmin(req);
 
   const { data: cls } = await db.from('classes').select('id, teacher_id').eq('id', classId).maybeSingle();
-  if (!cls || cls.teacher_id !== user.id) {
+  if (!cls || (String(cls.teacher_id) !== String(user.id) && user.role !== 'HEAD_TEACHER')) {
     return NextResponse.json({ error: '본인이 담당하는 반만 배정할 수 있습니다.' }, { status: 403 });
+  }
+
+  // 전달된 ID 중 실제 STUDENT 역할 계정만 필터링
+  let validStudentIds = [];
+  if (Array.isArray(studentIds) && studentIds.length > 0) {
+    const { data: validUsers } = await db
+      .from('users')
+      .select('id')
+      .eq('role', 'STUDENT')
+      .in('id', studentIds);
+    validStudentIds = (validUsers || []).map((u) => u.id);
   }
 
   const { error: deleteErr } = await db.from('class_students').delete().eq('class_id', classId);
   if (deleteErr) return NextResponse.json({ error: deleteErr.message }, { status: 500 });
 
-  if (Array.isArray(studentIds) && studentIds.length > 0) {
-    const insertPayloads = studentIds.map((stId) => ({ student_id: stId, class_id: classId }));
+  if (validStudentIds.length > 0) {
+    const insertPayloads = validStudentIds.map((stId) => ({ student_id: stId, class_id: classId }));
     const { error: insertErr } = await db.from('class_students').insert(insertPayloads);
     if (insertErr) return NextResponse.json({ error: insertErr.message }, { status: 500 });
   }
 
-  return NextResponse.json({ ok: true, count: (studentIds || []).length });
+  return NextResponse.json({ ok: true, count: validStudentIds.length });
 }

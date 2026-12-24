@@ -10,7 +10,7 @@ import {
 // POST /api/teacher/students/bulk-profile
 // 원생 여러 명(또는 1명 빠른 편집)의 학년(중1~고3) 및 학교명을 한 번에 저장
 export async function POST(req) {
-  const { error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   try {
@@ -34,6 +34,30 @@ export async function POST(req) {
 
     if (items.length === 0) {
       return NextResponse.json({ error: '적용할 학생을 선택해 주세요.' }, { status: 400 });
+    }
+
+    // 일반 강사는 본인 담당 범위(직접 담임 또는 본인 반 소속) 학생만 수정 가능
+    if (user.role === 'TEACHER') {
+      const [{ data: directSt }, { data: myClasses }] = await Promise.all([
+        db.from('users').select('id').eq('role', 'STUDENT').eq('teacher_id', user.id),
+        db.from('classes').select('id').eq('teacher_id', user.id),
+      ]);
+      const allowedIds = new Set((directSt || []).map((s) => String(s.id)));
+      const myClassIds = (myClasses || []).map((c) => c.id);
+      if (myClassIds.length > 0) {
+        const { data: csRows } = await db
+          .from('class_students')
+          .select('student_id')
+          .in('class_id', myClassIds);
+        (csRows || []).forEach((r) => allowedIds.add(String(r.student_id)));
+      }
+      const forbidden = items.find((it) => it?.studentId && !allowedIds.has(String(it.studentId)));
+      if (forbidden) {
+        return NextResponse.json(
+          { error: '본인 담당 범위의 학생 프로필만 수정할 수 있습니다.' },
+          { status: 403 }
+        );
+      }
     }
 
     const updatedProfiles = {};

@@ -105,10 +105,13 @@ export async function GET(req, { params }) {
         activeClassesByStudent.get(sid).add(String(row.class_id));
       });
 
-      // 본인 작성 기록 + 반을 옮긴 학생의 이전 반(현재 미소속 반) 기록도 자연스럽게 포함
+      const myClassIdSet = new Set(classIds.map(String));
+
+      // 본인 작성 기록 + 인계받은 내 담당 반 기록 + 반을 옮긴 학생의 이전 반(현재 미소속 반) 기록 포함
       evaluations = (evalData || []).filter((ev) => {
-        if (!ev.teacher_id || String(ev.teacher_id) === String(user.id)) return true;
         const parsed = parseEvaluationRecord(ev);
+        if (parsed.classId && myClassIdSet.has(String(parsed.classId))) return true;
+        if (!ev.teacher_id || String(ev.teacher_id) === String(user.id)) return true;
         if (parsed.classId) {
           const enrolledSet = activeClassesByStudent.get(String(ev.student_id));
           if (!enrolledSet || !enrolledSet.has(String(parsed.classId))) {

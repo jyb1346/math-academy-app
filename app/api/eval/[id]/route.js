@@ -3,7 +3,7 @@ import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { parseEvaluationRecord } from '@/lib/evalUtils';
 
-async function loadOwnedEval(db, id, userId) {
+async function loadOwnedEval(db, id, userId, { allowMovedStudentFallback = true } = {}) {
   const { data: existing, error } = await db
     .from('daily_evaluations')
     .select('id, teacher_id, student_id, teacher_comment')
@@ -13,12 +13,7 @@ async function loadOwnedEval(db, id, userId) {
   if (error) return { error: NextResponse.json({ error: error.message }, { status: 500 }) };
   if (!existing) return { error: NextResponse.json({ error: '기록을 찾을 수 없습니다.' }, { status: 404 }) };
 
-  // 1) 최초 작성자 본인은 항상 허용
-  if (existing.teacher_id === userId) {
-    return { existing };
-  }
-
-  // 2) 반 인계 또는 학생 반 이동으로 담당 선생님이 바뀐 경우 허용 (원장 일괄 예외 없음)
+  // 1) 반 태그(classId)가 있으면 현재 그 반의 담당 선생님을 최우선으로 확인 (반 인계 후 이전 선생님의 수정/삭제 차단)
   const parsed = parseEvaluationRecord(existing);
   if (parsed?.classId) {
     const { data: cls } = await db
@@ -26,11 +21,17 @@ async function loadOwnedEval(db, id, userId) {
       .select('id, teacher_id')
       .eq('id', parsed.classId)
       .maybeSingle();
-    if (cls && String(cls.teacher_id) === String(userId)) {
+    if (cls) {
+      if (String(cls.teacher_id) === String(userId)) {
+        return { existing };
+      }
+    } else if (String(existing.teacher_id) === String(userId)) {
+      // 반이 삭제된 기록은 최초 작성자 허용
       return { existing };
     }
-    // 학생이 이전 반(parsed.classId)에서 다른 반으로 이동한 경우: 현재 학생이 속한 반의 담당 선생님에게 이전 반 숙제 체크 허용
-    if (existing.student_id) {
+
+    // 학생이 이전 반(parsed.classId)에서 다른 반으로 이동한 경우: PATCH(숙제 체크)에 한해 현재 반 담당 선생님 허용 (DELETE는 불가)
+    if (allowMovedStudentFallback && existing.student_id) {
       const { data: csRows } = await db
         .from('class_students')
         .select('class_id')
@@ -47,21 +48,27 @@ async function loadOwnedEval(db, id, userId) {
         }
       }
     }
-  } else if (existing.student_id) {
-    // 구버전(반 태그 없음) 기록: 현재 이 학생의 반을 맡고 있고, 기존 작성자가 더 이상 이 학생의 어떤 반도 맡지 않을 때 허용
-    const { data: csRows } = await db
-      .from('class_students')
-      .select('class_id')
-      .eq('student_id', existing.student_id);
-    const classIds = (csRows || []).map((r) => r.class_id).filter(Boolean);
-    if (classIds.length > 0) {
-      const { data: clsRows } = await db
-        .from('classes')
-        .select('id, teacher_id')
-        .in('id', classIds);
-      const teacherIds = new Set((clsRows || []).map((c) => String(c.teacher_id || '')));
-      if (teacherIds.has(String(userId)) && !teacherIds.has(String(existing.teacher_id || ''))) {
-        return { existing };
+  } else {
+    // 2) 반 태그가 없는 레거시 기록: 최초 작성자 허용
+    if (String(existing.teacher_id) === String(userId)) {
+      return { existing };
+    }
+    if (existing.student_id) {
+      // 현재 이 학생의 반을 맡고 있고, 기존 작성자가 더 이상 이 학생의 어떤 반도 맡지 않을 때 허용
+      const { data: csRows } = await db
+        .from('class_students')
+        .select('class_id')
+        .eq('student_id', existing.student_id);
+      const classIds = (csRows || []).map((r) => r.class_id).filter(Boolean);
+      if (classIds.length > 0) {
+        const { data: clsRows } = await db
+          .from('classes')
+          .select('id, teacher_id')
+          .in('id', classIds);
+        const teacherIds = new Set((clsRows || []).map((c) => String(c.teacher_id || '')));
+        if (teacherIds.has(String(userId)) && !teacherIds.has(String(existing.teacher_id || ''))) {
+          return { existing };
+        }
       }
     }
   }
@@ -114,7 +121,9 @@ export async function DELETE(req, { params }) {
   const { id } = await params;
   const db = getSupabaseAdmin(req);
 
-  const { error: ownershipError } = await loadOwnedEval(db, id, user.id);
+  const { error: ownershipError } = await loadOwnedEval(db, id, user.id, {
+    allowMovedStudentFallback: false,
+  });
   if (ownershipError) return ownershipError;
 
   const { error: deleteError } = await db.from('daily_evaluations').delete().eq('id', id);

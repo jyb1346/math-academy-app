@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/lib/session';
+import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
 import {
@@ -11,7 +11,7 @@ import {
 
 // POST /api/clinic/reschedule — 학생의 클리닉 시간 변경 승인 요청 생성
 export async function POST(req) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT']);
   if (error) return error;
 
   try {
@@ -174,7 +174,7 @@ export async function POST(req) {
 
 // GET /api/clinic/reschedule — 변경 요청 목록 조회
 export async function GET(req) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const db = getSupabaseAdmin(req);
@@ -182,13 +182,30 @@ export async function GET(req) {
   const scheduleId = searchParams.get('scheduleId');
 
   try {
+    let myScheduleIds = null;
+    if (user.role === 'TEACHER') {
+      const { data: myScheds } = await db
+        .from('clinic_schedules')
+        .select('id')
+        .eq('teacher_id', user.id);
+      myScheduleIds = (myScheds || []).map((s) => s.id);
+      if (myScheduleIds.length === 0) {
+        return NextResponse.json({ requests: [] });
+      }
+    }
+
     let query = db
       .from('clinic_reschedule_requests')
       .select('*')
       .order('created_at', { ascending: false });
 
     if (scheduleId) {
+      if (myScheduleIds && !myScheduleIds.includes(scheduleId)) {
+        return NextResponse.json({ requests: [] });
+      }
       query = query.eq('schedule_id', scheduleId);
+    } else if (myScheduleIds) {
+      query = query.in('schedule_id', myScheduleIds);
     }
 
     if (user.role === 'STUDENT') {
@@ -232,7 +249,7 @@ export async function GET(req) {
 
 // DELETE /api/clinic/reschedule — 학생이 자신의 변경 요청 취소
 export async function DELETE(req) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT']);
   if (error) return error;
 
   const db = getSupabaseAdmin(req);
@@ -248,7 +265,8 @@ export async function DELETE(req) {
       .from('clinic_reschedule_requests')
       .update({ status: 'CANCELLED' })
       .eq('id', requestId)
-      .eq('student_id', user.id);
+      .eq('student_id', user.id)
+      .eq('status', 'PENDING');
 
     if (delErr) throw delErr;
 

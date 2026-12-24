@@ -86,12 +86,21 @@ export async function POST(req, { params }) {
 
   const { data: evalData, error: fetchErr } = await db
     .from('daily_evaluations')
-    .select('id, teacher_id, student_id, users!daily_evaluations_student_id_fkey(name)')
+    .select('id, teacher_id, student_id, teacher_comment, users!daily_evaluations_student_id_fkey(name)')
     .eq('id', id)
     .single();
 
   if (fetchErr || !evalData) {
     return NextResponse.json({ error: '등록된 피드백 정보를 찾을 수 없습니다.' }, { status: 404 });
+  }
+
+  // 토큰 없이 교사 세션으로 답장 시: 원장/관리자 또는 해당 평가 작성자만 허용
+  if (
+    !isTokenValid &&
+    sessionUser?.role === 'TEACHER' &&
+    String(evalData.teacher_id) !== String(sessionUser.id)
+  ) {
+    return NextResponse.json({ error: '권한이 없습니다.' }, { status: 403 });
   }
 
   const { error: updateError } = await db

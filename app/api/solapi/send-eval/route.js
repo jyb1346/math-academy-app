@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { sendSolapiMessage, cleanPhoneNumber } from '@/lib/solapi';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { requireRole } from '@/lib/session';
-import { markAlimtalkSentInComment } from '@/lib/evalUtils';
+import { markAlimtalkSentInComment, parseEvaluationRecord } from '@/lib/evalUtils';
 import { getKSTDateString } from '@/lib/dateUtils';
 import { generateReportToken } from '@/lib/securityUtils';
 
@@ -30,8 +30,22 @@ export async function POST(req) {
     if (evalErr || !evalRow) {
       return NextResponse.json({ error: '기록을 찾을 수 없습니다.' }, { status: 404 });
     }
-    if (evalRow.teacher_id !== user.id) {
-      return NextResponse.json({ error: '본인이 작성한 기록만 알림톡을 발송할 수 있습니다.' }, { status: 403 });
+
+    // 반 인계 시 새 담당 선생님에게 발송 권한 이양 (이전 담당 선생님은 차단)
+    const parsedEval = parseEvaluationRecord(evalRow);
+    let canSendAlimtalk = String(evalRow.teacher_id) === String(user.id);
+    if (parsedEval?.classId) {
+      const { data: cls } = await dbClient
+        .from('classes')
+        .select('teacher_id')
+        .eq('id', parsedEval.classId)
+        .maybeSingle();
+      if (cls) {
+        canSendAlimtalk = String(cls.teacher_id) === String(user.id);
+      }
+    }
+    if (!canSendAlimtalk) {
+      return NextResponse.json({ error: '본인이 담당 중인 반 또는 작성한 기록만 알림톡을 발송할 수 있습니다.' }, { status: 403 });
     }
 
     // 📵 학부모 연락처는 반드시 DB에 등록된 값만 사용 (클라이언트가 임의 번호를 지정할 수 없도록)

@@ -5,7 +5,7 @@ import { parseEvaluationRecord } from '@/lib/evalUtils';
 
 // GET /api/eval?studentId=xxx  — 특정 학생의 전체 과제표 히스토리 조회
 export async function GET(req) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const studentId = req.nextUrl.searchParams.get('studentId');
@@ -13,8 +13,8 @@ export async function GET(req) {
     return NextResponse.json({ error: 'studentId가 필요합니다.' }, { status: 400 });
   }
 
-  // 학생은 본인 기록만, 교사/원장은 제한 없이 조회 가능 (기존 클라이언트 동작과 동일)
-  if (user.role === 'STUDENT' && user.id !== studentId) {
+  // 학생은 본인 기록만, 교사/원장은 조회 가능 (조교/키오스크는 requireRole로 차단)
+  if (user.role === 'STUDENT' && String(user.id) !== String(studentId)) {
     return NextResponse.json({ error: '권한이 없습니다.' }, { status: 403 });
   }
 
@@ -63,6 +63,18 @@ export async function POST(req) {
   const parsedPayload = parseEvaluationRecord(payload);
   const targetClassId = String(bodyClassId || parsedPayload.classId || '').trim();
 
+  // 일반 강사가 특정 반(classId)으로 저장 시 본인 담당 반인지 검증
+  if (targetClassId && user.role === 'TEACHER') {
+    const { data: cls } = await db
+      .from('classes')
+      .select('teacher_id')
+      .eq('id', targetClassId)
+      .maybeSingle();
+    if (cls && String(cls.teacher_id) !== String(user.id)) {
+      return NextResponse.json({ error: '본인 담당 반의 평가만 작성할 수 있습니다.' }, { status: 403 });
+    }
+  }
+
   const { data: existingRows, error: findErr } = await db
     .from('daily_evaluations')
     .select('id, teacher_id, teacher_comment')
@@ -74,17 +86,28 @@ export async function POST(req) {
   }
 
   const allRowsOnDate = existingRows || [];
-  const myRows = allRowsOnDate.filter((r) => r.teacher_id === user.id);
+  const myRows = allRowsOnDate.filter((r) => String(r.teacher_id) === String(user.id));
 
-  // 본인 기록 중에서 동일 반(classId) 기록이 있는지 탐색
+  // 본인 기록 또는 인계받은 동일 반(classId) 기록이 있는지 탐색
   let matchedExisting = null;
   if (evalId) {
-    matchedExisting = myRows.find((r) => String(r.id) === String(evalId)) || null;
+    matchedExisting =
+      myRows.find((r) => String(r.id) === String(evalId)) ||
+      (targetClassId
+        ? allRowsOnDate.find(
+            (r) =>
+              String(r.id) === String(evalId) &&
+              String(parseEvaluationRecord(r).classId || '') === targetClassId
+          )
+        : null) ||
+      null;
   }
   if (!matchedExisting && targetClassId) {
-    // 1순위: 정확히 같은 classId로 태그된 내 기록
+    // 1순위: 정확히 같은 classId로 태그된 내 기록 (또는 반 인계로 넘겨받은 동일 반 기록)
     matchedExisting =
-      myRows.find((r) => String(parseEvaluationRecord(r).classId || '') === targetClassId) || null;
+      myRows.find((r) => String(parseEvaluationRecord(r).classId || '') === targetClassId) ||
+      allRowsOnDate.find((r) => String(parseEvaluationRecord(r).classId || '') === targetClassId) ||
+      null;
     // 2순위: 아직 classId 태그가 없는 레거시 내 기록 (단, 다른 반 태그 기록이 아닌 경우)
     if (!matchedExisting) {
       matchedExisting = myRows.find((r) => !parseEvaluationRecord(r).classId) || null;

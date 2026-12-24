@@ -17,6 +17,18 @@ export async function POST(req) {
 
   const db = getSupabaseAdmin(req);
 
+  // 일반 강사가 특정 반(batchClassId) 일괄 등록 시 본인 담당 반인지 검증
+  if (batchClassId && user.role === 'TEACHER') {
+    const { data: cls } = await db
+      .from('classes')
+      .select('teacher_id')
+      .eq('id', batchClassId)
+      .maybeSingle();
+    if (cls && String(cls.teacher_id) !== String(user.id)) {
+      return NextResponse.json({ error: '본인 담당 반의 평가만 일괄 등록할 수 있습니다.' }, { status: 403 });
+    }
+  }
+
   // ⚡ 1) 대상 학생들의 해당 날짜 기존 피드백을 단 1번의 쿼리로 일괄 조회 (다중 반 레코드 배열로 그룹핑)
   const validStudentIds = [
     ...new Set(targets.map((t) => t?.studentId).filter(Boolean)),
@@ -57,12 +69,13 @@ export async function POST(req) {
         ).trim();
 
         const studentRows = existingRowsByStudent.get(studentId) || [];
-        const myRows = studentRows.filter((r) => r.teacher_id === user.id);
+        const myRows = studentRows.filter((r) => String(r.teacher_id) === String(user.id));
 
         let matchedExisting = null;
         if (targetClassId) {
           matchedExisting =
             myRows.find((r) => String(parseEvaluationRecord(r).classId || '') === targetClassId) ||
+            studentRows.find((r) => String(parseEvaluationRecord(r).classId || '') === targetClassId) ||
             myRows.find((r) => !parseEvaluationRecord(r).classId) ||
             null;
         } else {

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/lib/session';
+import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 
 const MAX_SIZE_BYTES = 20 * 1024 * 1024; // 20MB
@@ -7,7 +7,7 @@ const ALLOWED_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf'];
 
 // POST /api/qna/upload — multipart/form-data { file } → { url, name }
 export async function POST(req) {
-  const { error } = requireSession(req);
+  const { error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const formData = await req.formData();

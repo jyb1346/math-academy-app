@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/lib/session';
+import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
 
 // POST /api/qna/[id]/follow-up — 대화형 추가 질문(학생 본인) / 추가 답변(담당 강사 또는 원장님)
 export async function POST(req, { params }) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const { id } = await params;
@@ -16,8 +16,10 @@ export async function POST(req, { params }) {
   if (!qna) return NextResponse.json({ error: '질문을 찾을 수 없습니다.' }, { status: 404 });
 
   const isStudent = user.role === 'STUDENT';
-  const isOwnerStudent = isStudent && qna.student_id === user.id;
-  const isOwnerTeacher = !isStudent && (user.role === 'HEAD_TEACHER' || qna.teacher_id === user.id);
+  const isOwnerStudent = isStudent && String(qna.student_id) === String(user.id);
+  const isOwnerTeacher =
+    ['HEAD_TEACHER', 'ADMIN'].includes(user.role) ||
+    (user.role === 'TEACHER' && String(qna.teacher_id) === String(user.id));
 
   if (!isOwnerStudent && !isOwnerTeacher) {
     return NextResponse.json({ error: '권한이 없습니다.' }, { status: 403 });

@@ -49,6 +49,10 @@ export async function PATCH(req, { params }) {
       .eq('id', requestRow.schedule_id)
       .single();
 
+    if (user.role === 'TEACHER' && schedule?.teacher_id && String(schedule.teacher_id) !== String(user.id)) {
+      return NextResponse.json({ error: '본인이 개설한 클리닉의 시간 변경 요청만 처리할 수 있습니다.' }, { status: 403 });
+    }
+
     const studentId = requestRow.student_id;
     const scheduleId = requestRow.schedule_id;
 

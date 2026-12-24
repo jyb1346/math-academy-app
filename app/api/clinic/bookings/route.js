@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireSession } from '@/lib/session';
+import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
 import {
@@ -16,7 +16,7 @@ import {
 
 // POST /api/clinic/bookings — 클리닉 시간 예약 신청 (다중 분리 구간 + 주간 다중 요일 일괄 신청 지원)
 export async function POST(req) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN', 'ASSISTANT']);
   if (error) return error;
 
   try {
@@ -64,6 +64,28 @@ export async function POST(req) {
       const schedMap = new Map(schedRows.map((s) => [s.id, s]));
       const firstDate = schedRows[0].date;
       const { weekStart, weekEnd } = getWeekRange(firstDate);
+
+      // 여러 주에 걸친 일정 혼합 신청 차단 (주차별 최소 시간·정원 우회 방지)
+      const outOfWeek = schedRows.find((s) => s.date < weekStart || s.date > weekEnd);
+      if (outOfWeek) {
+        return NextResponse.json(
+          { error: '같은 주(월~일)에 속한 클리닉 일정만 함께 신청할 수 있습니다.' },
+          { status: 400 }
+        );
+      }
+
+      // 일반 강사는 본인 개설 일정만 대리 예약 가능
+      if (user.role === 'TEACHER') {
+        const forbidden = schedRows.find(
+          (s) => s.teacher_id && String(s.teacher_id) !== String(user.id) && s.target_type !== 'ALL'
+        );
+        if (forbidden) {
+          return NextResponse.json(
+            { error: '본인이 개설한 클리닉 일정만 배정할 수 있습니다.' },
+            { status: 403 }
+          );
+        }
+      }
 
       // 같은 주(월~일)에 이미 예약된 다른 요일 일정 시간 합산
       const { data: weekSchedules } = await db
@@ -211,6 +233,15 @@ export async function POST(req) {
 
     if (isAssistant && schedule.date !== todayStr) {
       return NextResponse.json({ error: '조교는 오늘 날짜의 클리닉만 등록/수정할 수 있습니다.' }, { status: 403 });
+    }
+
+    if (
+      user.role === 'TEACHER' &&
+      schedule.teacher_id &&
+      String(schedule.teacher_id) !== String(user.id) &&
+      schedule.target_type !== 'ALL'
+    ) {
+      return NextResponse.json({ error: '본인이 개설한 클리닉 일정만 배정할 수 있습니다.' }, { status: 403 });
     }
 
     // 2. 예약 구간(ranges) 정규화

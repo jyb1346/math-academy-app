@@ -9,7 +9,7 @@ export const revalidate = 0;
 
 // GET /api/qna — 역할별 범위로 질문 목록 + 표시용 이름 매핑 조회
 export async function GET(req) {
-  const { user, error } = requireSession(req);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const db = getSupabaseAdmin(req);

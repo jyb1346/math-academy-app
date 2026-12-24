@@ -3,9 +3,9 @@ import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
 
-// POST /api/qna/[id]/answer — 교사/원장의 1차 답변 등록/수정 (담당 여부 무관, 기존 의도된 정책)
+// POST /api/qna/[id]/answer — 교사(본인 담당 질문)/원장의 1차 답변 등록/수정
 export async function POST(req, { params }) {
-  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER']);
+  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   const { id } = await params;
@@ -14,6 +14,10 @@ export async function POST(req, { params }) {
   const { data: qna, error: loadErr } = await db.from('qna').select('*').eq('id', id).maybeSingle();
   if (loadErr) return NextResponse.json({ error: loadErr.message }, { status: 500 });
   if (!qna) return NextResponse.json({ error: '질문을 찾을 수 없습니다.' }, { status: 404 });
+
+  if (user.role === 'TEACHER' && String(qna.teacher_id) !== String(user.id)) {
+    return NextResponse.json({ error: '본인에게 배정된 질문만 답변할 수 있습니다.' }, { status: 403 });
+  }
 
   const body = await req.json();
   const { text, imageUrls } = body;

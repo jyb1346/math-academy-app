@@ -23,6 +23,10 @@ export async function POST(req, { params }) {
       return NextResponse.json({ error: '게시글을 찾을 수 없습니다.' }, { status: 404 });
     }
 
+    if (user.role === 'TEACHER' && String(post.author_id) !== String(user.id)) {
+      return NextResponse.json({ error: '본인이 작성한 게시글에만 확인 요청을 보낼 수 있습니다.' }, { status: 403 });
+    }
+
     // 2. 대상 학생 목록 조회
     let targetStudentIds = [];
     if (post.class_id) {
@@ -76,8 +80,8 @@ export async function POST(req, { params }) {
     }
 
     // 4. 미확인 학생들에게 덮어쓰기(tag) 푸시 알림 전송
-    const isHomework = post.category === 'NOTICE_HOMEWORK';
-    const postTypeLabel = isHomework ? '숙제/공지' : '공지글';
+    const isHomework = post.category === 'HOMEWORK' || post.category === 'NOTICE_HOMEWORK';
+    const postTypeLabel = isHomework ? '숙제' : '공지사항';
 
     await sendPushToUsers(req, unconfirmedStudentIds, {
       title: `📢 [품수학] 확인 필요: ${post.title}`,

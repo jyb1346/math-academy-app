@@ -6,7 +6,7 @@ export async function PATCH(req, { params }) {
   const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
-  const id = params.id;
+  const { id } = await params;
   const body = await req.json();
   const { is_public } = body;
 

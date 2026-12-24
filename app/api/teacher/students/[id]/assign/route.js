@@ -30,6 +30,16 @@ export async function POST(req, { params }) {
     return NextResponse.json({ ok: true, removed: true });
   }
 
+  // 대상 ID가 실제 학생(STUDENT) 계정인지 검증 (교사/원장 계정 오배정 차단)
+  const { data: targetUser } = await db
+    .from('users')
+    .select('id, role')
+    .eq('id', id)
+    .maybeSingle();
+  if (!targetUser || targetUser.role !== 'STUDENT') {
+    return NextResponse.json({ error: '학생 계정만 반에 배정할 수 있습니다.' }, { status: 400 });
+  }
+
   // 이미 해당 반에 배정되어 있는지 확인 (중복 방지 + 다른 반 배정 유지)
   const { data: existing } = await db
     .from('class_students')

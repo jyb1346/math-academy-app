@@ -24,19 +24,29 @@ export async function PATCH(req, { params }) {
       return NextResponse.json({ error: '존재하지 않는 예약입니다.' }, { status: 404 });
     }
 
-    // 조교 권한: 오늘 날짜(KST) 일정의 예약만 수정 가능
-    if (user.role === 'ASSISTANT') {
-      const { todayStr } = getNowKSTDateAndTime();
+    // 조교 권한: 오늘 날짜(KST) 일정의 예약만 수정 가능 / 일반 강사: 본인 개설 일정만 수정 가능
+    if (user.role === 'ASSISTANT' || user.role === 'TEACHER') {
       const { data: sched } = await db
         .from('clinic_schedules')
-        .select('date')
+        .select('date, teacher_id')
         .eq('id', booking.schedule_id)
         .maybeSingle();
-      if (!sched || sched.date !== todayStr) {
-        return NextResponse.json(
-          { error: '조교는 오늘 날짜의 클리닉 예약만 관리할 수 있습니다.' },
-          { status: 403 }
-        );
+
+      if (user.role === 'ASSISTANT') {
+        const { todayStr } = getNowKSTDateAndTime();
+        if (!sched || sched.date !== todayStr) {
+          return NextResponse.json(
+            { error: '조교는 오늘 날짜의 클리닉 예약만 관리할 수 있습니다.' },
+            { status: 403 }
+          );
+        }
+      } else if (user.role === 'TEACHER') {
+        if (sched?.teacher_id && String(sched.teacher_id) !== String(user.id)) {
+          return NextResponse.json(
+            { error: '본인이 개설한 클리닉 예약만 수정할 수 있습니다.' },
+            { status: 403 }
+          );
+        }
       }
     }
 
@@ -182,6 +192,20 @@ export async function DELETE(req, { params }) {
 
     if (fetchErr || !booking) {
       return NextResponse.json({ error: '존재하지 않는 예약입니다.' }, { status: 404 });
+    }
+
+    if (user.role === 'TEACHER') {
+      const { data: sched } = await db
+        .from('clinic_schedules')
+        .select('teacher_id')
+        .eq('id', booking.schedule_id)
+        .maybeSingle();
+      if (sched?.teacher_id && String(sched.teacher_id) !== String(user.id)) {
+        return NextResponse.json(
+          { error: '본인이 개설한 클리닉 예약만 삭제할 수 있습니다.' },
+          { status: 403 }
+        );
+      }
     }
 
     const { error: delErr } = await db

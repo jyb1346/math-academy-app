@@ -271,7 +271,31 @@ export async function GET(req) {
     }
 
     // 4. 교사 / 관리자 뷰 가공
-    const enrichedSchedules = scheduleList.map((sched) => {
+    const teacherIdsInSchedules = [
+      ...new Set(scheduleList.map((s) => s.teacher_id).filter(Boolean).map(String)),
+    ];
+    const teacherNameMap = {};
+    if (teacherIdsInSchedules.length > 0) {
+      const { data: tRows } = await db
+        .from('users')
+        .select('id, name')
+        .in('id', teacherIdsInSchedules);
+      (tRows || []).forEach((t) => {
+        teacherNameMap[String(t.id)] = t.name;
+      });
+    }
+
+    const isDirectorOrAdmin = user.role === 'HEAD_TEACHER' || user.role === 'ADMIN';
+    const visibleSchedulesForStaff = isDirectorOrAdmin
+      ? scheduleList
+      : scheduleList.filter(
+          (s) =>
+            !s.teacher_id ||
+            String(s.teacher_id) === String(user.id) ||
+            s.target_type === 'ALL'
+        );
+
+    const enrichedSchedules = visibleSchedulesForStaff.map((sched) => {
       const schedBookings = bookingList.filter((b) => b.schedule_id === sched.id);
       const schedReschedules = rescheduleRequests.filter((r) => r.schedule_id === sched.id);
 
@@ -286,6 +310,7 @@ export async function GET(req) {
 
       return {
         ...sched,
+        teacher_name: sched.teacher_id ? teacherNameMap[String(sched.teacher_id)] || '' : '',
         bookings: schedBookings,
         rescheduleRequests: schedReschedules,
         timetableGrid,

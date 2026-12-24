@@ -80,14 +80,14 @@ export async function GET(req) {
 
     // 🎯 학생인 경우: 아직 지나지 않은 활성 일정 중 대상(내 담당 교사 / 소속 반 / 지정 학생 / 전체)에 맞는 일정만 필터링
     if (isStudent) {
-      const directTeacherId = user.teacher_id || null;
+      // 세션 쿠키에는 teacher_id가 없으므로 DB에서 직접 조회 + 소속 반 동시 조회
+      const [{ data: studentRow }, { data: myClasses }] = await Promise.all([
+        db.from('users').select('teacher_id').eq('id', user.id).maybeSingle(),
+        db.from('class_students').select('class_id').eq('student_id', user.id),
+      ]);
 
-      // 학생의 소속 반 조회
-      const { data: myClasses } = await db
-        .from('class_students')
-        .select('class_id')
-        .eq('student_id', user.id);
-      const myClassIds = (myClasses || []).map((c) => c.class_id);
+      const directTeacherId = studentRow?.teacher_id ? String(studentRow.teacher_id) : null;
+      const myClassIds = (myClasses || []).map((c) => String(c.class_id));
 
       // 소속 반의 담당 교사 목록 조회
       let classTeacherIds = [];
@@ -96,7 +96,7 @@ export async function GET(req) {
           .from('classes')
           .select('teacher_id')
           .in('id', myClassIds);
-        classTeacherIds = (cRows || []).map((c) => c.teacher_id).filter(Boolean);
+        classTeacherIds = (cRows || []).map((c) => c.teacher_id).filter(Boolean).map(String);
       }
 
       const allMyTeacherIds = new Set([directTeacherId, ...classTeacherIds].filter(Boolean));
@@ -112,35 +112,35 @@ export async function GET(req) {
         if (targetType === 'CLASS') {
           let classIds = [];
           if (Array.isArray(sched.target_class_ids)) {
-            classIds = sched.target_class_ids;
+            classIds = sched.target_class_ids.map(String);
           } else if (typeof sched.target_class_ids === 'string') {
             try {
-              classIds = JSON.parse(sched.target_class_ids);
+              classIds = JSON.parse(sched.target_class_ids).map(String);
             } catch {
-              classIds = [sched.target_class_ids];
+              classIds = [String(sched.target_class_ids)];
             }
           }
-          if (sched.target_class_id && !classIds.includes(sched.target_class_id)) {
-            classIds.push(sched.target_class_id);
+          if (sched.target_class_id && !classIds.includes(String(sched.target_class_id))) {
+            classIds.push(String(sched.target_class_id));
           }
           return myClassIds.some((cid) => classIds.includes(cid));
         }
         if (targetType === 'STUDENTS') {
           let targetIds = [];
           if (Array.isArray(sched.target_student_ids)) {
-            targetIds = sched.target_student_ids;
+            targetIds = sched.target_student_ids.map(String);
           } else if (typeof sched.target_student_ids === 'string') {
             try {
-              targetIds = JSON.parse(sched.target_student_ids);
+              targetIds = JSON.parse(sched.target_student_ids).map(String);
             } catch {
-              targetIds = [sched.target_student_ids];
+              targetIds = [String(sched.target_student_ids)];
             }
           }
-          return targetIds.includes(user.id);
+          return targetIds.includes(String(user.id));
         }
         if (targetType === 'TEACHER_STUDENTS') {
-          // 내 담당 교사가 개설했거나, 교사 미지정(학원 전체) 일정인 경우
-          return !sched.teacher_id || allMyTeacherIds.has(sched.teacher_id);
+          // 내 담당 교사(직접 배정 또는 소속 반 담당 교사)가 개설했거나, 교사 미지정(학원 전체) 일정인 경우
+          return !sched.teacher_id || allMyTeacherIds.has(String(sched.teacher_id));
         }
 
         return true;
@@ -261,10 +261,13 @@ export async function GET(req) {
         };
       });
 
-      return NextResponse.json({
-        schedules: enrichedSchedules,
-        myBookings: bookingList.filter((b) => b.student_id === user.id),
-      });
+      return NextResponse.json(
+        {
+          schedules: enrichedSchedules,
+          myBookings: bookingList.filter((b) => b.student_id === user.id),
+        },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     // 4. 교사 / 관리자 뷰 가공

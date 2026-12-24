@@ -81,7 +81,7 @@ export default function StudentDashboard() {
         .catch(() => ({ scores: [], profile: {} }));
 
       // ⏰ 클리닉 일정 및 내 예약 상태 조회 (오늘 이후 예정된 유효한 일정만 표시)
-      const clinicPromise = fetch('/api/clinic/schedules')
+      const clinicPromise = fetch('/api/clinic/schedules', { cache: 'no-store' })
         .then(async (res) => {
           if (!res.ok) return { hasActive: false, activeDate: '', myBooking: null, bookingTimeLabel: '', activeScheduleId: null };
           const data = await res.json();

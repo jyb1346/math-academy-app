@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { invalidateClientCache } from '@/lib/clientCache';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -37,6 +38,8 @@ export default function LoginPage() {
 
       const userData = resData.user;
 
+      // 이전 계정 캐시가 남지 않도록 로그인 시 클라이언트 캐시 전체 초기화
+      invalidateClientCache();
       // 로그인 상태 저장 (비밀번호는 미포함)
       localStorage.setItem('user', JSON.stringify(userData));
 

@@ -50,11 +50,13 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     return map;
   };
 
+  const studentCacheKey = `clinic_schedules_student_${user?.id || 'anon'}`;
+
   // 클리닉 일정 조회 (backgroundSync=true일 때는 학생이 이미 누른 draft 선택과 현재 탭을 덮어쓰지 않음!)
   const fetchSchedules = async (showLoading = false, preserveDrafts = false) => {
     try {
       if (showLoading) setLoading(true);
-      const res = await fetch('/api/clinic/schedules');
+      const res = await fetch('/api/clinic/schedules', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '조회 실패');
 
@@ -62,7 +64,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
         .filter((s) => isClinicScheduleActiveAndUpcoming(s))
         .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
       setSchedules(activeList);
-      setClientCache('clinic_schedules_student', activeList);
+      setClientCache(studentCacheKey, activeList);
 
       const freshDrafts = buildInitialDrafts(activeList);
       if (preserveDrafts) {
@@ -105,7 +107,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
   };
 
   useEffect(() => {
-    const cachedRaw = getClientCache('clinic_schedules_student');
+    const cachedRaw = getClientCache(studentCacheKey);
     const cached = Array.isArray(cachedRaw)
       ? cachedRaw.filter((s) => isClinicScheduleActiveAndUpcoming(s))
       : [];

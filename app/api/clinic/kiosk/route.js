@@ -44,8 +44,80 @@ function getLast4Digits(phone) {
   return d.length >= 4 ? d.slice(-4) : '';
 }
 
+// 서버 메모리 단기 캐시 (2분 TTL, DB별 분리) — 매 4자리 입력마다 학생/반/스토리지를 다시 읽지 않도록 고속화
+const DIRECTORY_CACHE_TTL_MS = 2 * 60 * 1000;
+const directoryCacheByHost = new Map();
+
+async function getStudentDirectoryByLast4(req, db, forceRefresh = false) {
+  const hostKey =
+    (req.headers?.get?.('host') || 'default') +
+    '|' +
+    (process.env.NEXT_PUBLIC_SUPABASE_URL || '');
+  const now = Date.now();
+  const cached = directoryCacheByHost.get(hostKey);
+  if (!forceRefresh && cached && cached.expiresAt > now) {
+    return cached.byLast4;
+  }
+
+  const [studentsRes, classesRes, csRes, scoreStore] = await Promise.all([
+    db.from('users').select('id, name, teacher_id, parent_phone').eq('role', 'STUDENT'),
+    db.from('classes').select('id, name, teacher_id'),
+    db.from('class_students').select('student_id, class_id'),
+    loadScoreStore(db).catch(() => ({ studentProfiles: {} })),
+  ]);
+
+  const classMap = new Map((classesRes.data || []).map((c) => [String(c.id), c]));
+  const studentClassesMap = new Map();
+  (csRes.data || []).forEach((cs) => {
+    const cls = classMap.get(String(cs.class_id));
+    if (!cls) return;
+    const sid = String(cs.student_id);
+    if (!studentClassesMap.has(sid)) studentClassesMap.set(sid, []);
+    studentClassesMap.get(sid).push(cls);
+  });
+
+  const activeStudents = enrichStudentsWithProfiles(
+    studentsRes.data || [],
+    scoreStore?.studentProfiles || {}
+  ).filter((s) => !s.is_withdrawn && !s.is_deleted);
+
+  const byLast4 = new Map();
+  activeStudents.forEach((s) => {
+    const studentLast4 = getLast4Digits(s.student_phone);
+    const key = studentLast4 || getLast4Digits(s.parent_phone);
+    if (!key) return;
+
+    const myClasses = studentClassesMap.get(String(s.id)) || [];
+    const teacherIds = [
+      ...new Set([s.teacher_id, ...myClasses.map((c) => c.teacher_id)].filter(Boolean).map(String)),
+    ];
+    const entry = {
+      id: s.id,
+      name: s.name,
+      grade_label: s.grade_label || '',
+      school_level: s.school_level || 'HIGH',
+      class_ids: myClasses.map((c) => String(c.id)),
+      class_names: myClasses.map((c) => c.name),
+      teacher_ids: teacherIds,
+    };
+    if (!byLast4.has(key)) byLast4.set(key, []);
+    byLast4.get(key).push(entry);
+  });
+
+  byLast4.forEach((list) => {
+    list.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+  });
+
+  directoryCacheByHost.set(hostKey, {
+    byLast4,
+    expiresAt: now + DIRECTORY_CACHE_TTL_MS,
+  });
+
+  return byLast4;
+}
+
 // GET /api/clinic/kiosk
-// - ?pin=1234 없음: 열려있는 클리닉 일정 존재 여부만 반환 (학생 명단 일절 미노출)
+// - ?pin=1234 없음: 열려있는 클리닉 일정 존재 여부만 반환 (학생 명단 일절 미노출 + 서버 캐시 예열)
 // - ?pin=1234 있음: 본인 핸드폰 번호 뒷자리 4자리(미등록 시 학부모 번호 뒷자리 보조)가 일치하는 학생과 해당 학생의 신청 가능 일정만 반환
 export async function GET(req) {
   const { error } = requireRole(req, ['KIOSK', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
@@ -56,25 +128,27 @@ export async function GET(req) {
     const { todayStr } = getNowKSTDateAndTime();
     const { searchParams } = new URL(req.url);
     const pin = String(searchParams.get('pin') || '').trim();
+    const forceRefresh = searchParams.get('refresh') === '1';
 
-    const schedRes = await db
-      .from('clinic_schedules')
-      .select('*')
-      .eq('is_active', true)
-      .gte('date', todayStr)
-      .order('date', { ascending: true })
-      .order('start_time', { ascending: true });
-
-    if (schedRes.error) {
-      return NextResponse.json({ error: schedRes.error.message }, { status: 500 });
-    }
-
-    const activeSchedules = (schedRes.data || [])
-      .map((s) => normalizeClinicSchedule(s))
-      .filter((s) => isClinicScheduleActiveAndUpcoming(s));
-
-    // pin 파라미터가 없으면 일정 오픈 여부만 반환 (개인정보·명단 노출 0)
+    // pin 파라미터가 없으면 일정 오픈 여부만 반환 (개인정보·명단 노출 0) + 서버 캐시 병렬 예열
     if (!pin) {
+      const [schedRes] = await Promise.all([
+        db
+          .from('clinic_schedules')
+          .select('id, date, start_time, end_time, is_active')
+          .eq('is_active', true)
+          .gte('date', todayStr),
+        getStudentDirectoryByLast4(req, db, forceRefresh).catch(() => null),
+      ]);
+
+      if (schedRes.error) {
+        return NextResponse.json({ error: schedRes.error.message }, { status: 500 });
+      }
+
+      const activeSchedules = (schedRes.data || [])
+        .map((s) => normalizeClinicSchedule(s))
+        .filter((s) => isClinicScheduleActiveAndUpcoming(s));
+
       return NextResponse.json({
         hasActiveSchedules: activeSchedules.length > 0,
         activeScheduleCount: activeSchedules.length,
@@ -88,51 +162,27 @@ export async function GET(req) {
       );
     }
 
-    const [studentsRes, classesRes, csRes, scoreStore] = await Promise.all([
-      db.from('users').select('id, name, teacher_id, parent_phone').eq('role', 'STUDENT'),
-      db.from('classes').select('id, name, teacher_id'),
-      db.from('class_students').select('student_id, class_id'),
-      loadScoreStore(db).catch(() => ({ studentProfiles: {} })),
+    // 일정 조회와 학생 디렉토리(대부분 캐시 히트 = 0ms)를 병렬 실행
+    const [schedRes, byLast4] = await Promise.all([
+      db
+        .from('clinic_schedules')
+        .select('*')
+        .eq('is_active', true)
+        .gte('date', todayStr)
+        .order('date', { ascending: true })
+        .order('start_time', { ascending: true }),
+      getStudentDirectoryByLast4(req, db, forceRefresh),
     ]);
 
-    const classMap = new Map((classesRes.data || []).map((c) => [String(c.id), c]));
-    const studentClassesMap = new Map();
-    (csRes.data || []).forEach((cs) => {
-      const cls = classMap.get(String(cs.class_id));
-      if (!cls) return;
-      const sid = String(cs.student_id);
-      if (!studentClassesMap.has(sid)) studentClassesMap.set(sid, []);
-      studentClassesMap.get(sid).push(cls);
-    });
+    if (schedRes.error) {
+      return NextResponse.json({ error: schedRes.error.message }, { status: 500 });
+    }
 
-    const activeStudents = enrichStudentsWithProfiles(
-      studentsRes.data || [],
-      scoreStore?.studentProfiles || {}
-    ).filter((s) => !s.is_withdrawn && !s.is_deleted);
+    const activeSchedules = (schedRes.data || [])
+      .map((s) => normalizeClinicSchedule(s))
+      .filter((s) => isClinicScheduleActiveAndUpcoming(s));
 
-    // 본인 핸드폰 번호 뒷자리 4자리 일치 우선 (본인 번호가 비어있는 학생에 한해 학부모 번호 뒷자리 보조 매칭)
-    const matchedStudents = activeStudents
-      .filter((s) => {
-        const studentLast4 = getLast4Digits(s.student_phone);
-        if (studentLast4) return studentLast4 === pin;
-        return getLast4Digits(s.parent_phone) === pin;
-      })
-      .map((s) => {
-        const myClasses = studentClassesMap.get(String(s.id)) || [];
-        const teacherIds = [
-          ...new Set([s.teacher_id, ...myClasses.map((c) => c.teacher_id)].filter(Boolean).map(String)),
-        ];
-        return {
-          id: s.id,
-          name: s.name,
-          grade_label: s.grade_label || '',
-          school_level: s.school_level || 'HIGH',
-          class_ids: myClasses.map((c) => String(c.id)),
-          class_names: myClasses.map((c) => c.name),
-          teacher_ids: teacherIds,
-        };
-      })
-      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
+    const matchedStudents = byLast4.get(pin) || [];
 
     if (matchedStudents.length === 0) {
       return NextResponse.json({

@@ -2455,7 +2455,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                     <span>신청 대상 설정 (누구에게 보일지 선택)</span>
                   </label>
                   <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
-                    {targetType === 'TEACHER_STUDENTS'
+                    {targetType === 'ALL'
+                      ? '학원 전체 원생'
+                      : targetType === 'TEACHER_STUDENTS'
                       ? '내 담당 학생'
                       : targetType === 'CLASS'
                       ? `특정 반 (${targetClassIds.length}개 반)`
@@ -2463,8 +2465,26 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   </span>
                 </div>
 
-                {/* 3가지 대상 라디오 카드 */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {/* 4가지 대상 라디오 카드 */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setTargetType('ALL')}
+                    className={`p-3.5 rounded-2xl border text-left transition flex flex-col justify-between gap-1.5 cursor-pointer ${
+                      targetType === 'ALL'
+                        ? 'bg-indigo-50/90 border-indigo-400 text-indigo-950 font-black shadow-xs ring-2 ring-indigo-400'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 font-bold hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className="text-base">🌐</span>
+                      <span>학원 전체 원생</span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 font-normal leading-tight">
+                      담당 선생님과 무관하게 학원 전체 재원생에게 노출
+                    </p>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setTargetType('TEACHER_STUDENTS')}
@@ -2476,7 +2496,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   >
                     <div className="flex items-center gap-1.5 text-xs">
                       <span className="text-base">👨‍🏫</span>
-                      <span>내 담당 학생 (기본)</span>
+                      <span>내 담당 학생</span>
                     </div>
                     <p className="text-[10.5px] text-slate-500 font-normal leading-tight">
                       내게 배정된 학생 및 내 반 학생 전체

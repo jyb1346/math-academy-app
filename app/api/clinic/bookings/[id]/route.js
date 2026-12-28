@@ -260,9 +260,9 @@ export async function PATCH(req, { params }) {
   }
 }
 
-// DELETE /api/clinic/bookings/[id] — 클리닉 예약 취소/삭제 (교사/관리자 전용)
+// DELETE /api/clinic/bookings/[id] — 클리닉 예약 취소/삭제 (교사/관리자 전체 + 학생 본인 추가 방문 취소 허용)
 export async function DELETE(req, { params }) {
-  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   try {
@@ -277,6 +277,22 @@ export async function DELETE(req, { params }) {
 
     if (fetchErr || !booking) {
       return NextResponse.json({ error: '존재하지 않는 예약입니다.' }, { status: 404 });
+    }
+
+    if (user.role === 'STUDENT') {
+      const meta = parseBookingMeta(booking);
+      if (String(booking.student_id) !== String(user.id)) {
+        return NextResponse.json({ error: '본인 예약만 취소할 수 있습니다.' }, { status: 403 });
+      }
+      if (meta.is_main) {
+        return NextResponse.json(
+          { error: '매주 고정 클리닉은 임의로 취소할 수 없습니다. 변경 요청을 이용해 주세요.' },
+          { status: 403 }
+        );
+      }
+      if (booking.status === 'ATTENDED') {
+        return NextResponse.json({ error: '이미 출석 처리된 예약은 취소할 수 없습니다.' }, { status: 400 });
+      }
     }
 
     if (user.role === 'TEACHER') {

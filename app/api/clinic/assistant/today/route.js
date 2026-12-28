@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
+import { ensureUpcomingAutoClinicSchedules } from '@/lib/clinicAutoEnsure';
 import { parseEvaluationRecord } from '@/lib/evalUtils';
 import {
   getNowKSTDateAndTime,
@@ -19,6 +20,8 @@ export async function GET(req) {
   try {
     const db = getSupabaseAdmin(req);
     const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
+    const preStore = await loadScoreStore(db).catch(() => ({}));
+    await ensureUpcomingAutoClinicSchedules(db, preStore);
 
     // 1. 오늘 날짜(KST) 클리닉 일정만 조회 (일반 강사는 본인 개설 일정만, 조교/원장/관리자는 전체)
     let schedQuery = db

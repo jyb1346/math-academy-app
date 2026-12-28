@@ -36,6 +36,16 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
   const [activeTab, setActiveTab] = useState('TIMETABLE'); // 'TIMETABLE' | 'CREATE'
   const [schedules, setSchedules] = useState([]);
   const [pendingRegularRequests, setPendingRegularRequests] = useState([]);
+  const [operatingHours, setOperatingHours] = useState(() =>
+    WEEKDAY_LABELS_KO.map((label, idx) => ({
+      dayIdx: idx,
+      label,
+      enabled: idx < 5,
+      startTime: idx < 5 ? '15:00' : '10:00',
+      endTime: idx < 5 ? '22:00' : '18:00',
+    }))
+  );
+  const [savingOperatingHours, setSavingOperatingHours] = useState(false);
   const [selectedScheduleId, setSelectedScheduleId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -134,6 +144,27 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     return [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'));
   }, [students, studentSearchKeyword]);
 
+  // ⚙️ 요일별 상시 클리닉 운영 시간 저장 (원장/관리자 전용)
+  const handleSaveOperatingHours = async () => {
+    try {
+      setSavingOperatingHours(true);
+      const res = await fetch('/api/clinic/operating-hours', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operatingHours }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '저장 실패');
+      alert('✅ 요일별 상시 클리닉 운영 시간이 저장되었습니다!\n앞으로 2주치 일정이 자동 유지됩니다.');
+      await fetchClinicData(false);
+      setActiveTab('TIMETABLE');
+    } catch (err) {
+      alert(`저장 실패: ${err.message}`);
+    } finally {
+      setSavingOperatingHours(false);
+    }
+  };
+
   // 🔄 학생 고정 클리닉 시간 변경 요청 승인 / 반려
   const handleProcessRegularRequest = async (studentId, action) => {
     let reason = '';
@@ -176,6 +207,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       const fetchedList = data.schedules || [];
       setSchedules(fetchedList);
       setPendingRegularRequests(data.pendingRegularRequests || []);
+      if (Array.isArray(data.operatingHours) && data.operatingHours.length === 7) {
+        setOperatingHours(data.operatingHours);
+      }
       setClientCache(cacheKey, data);
 
       const myList = fetchedList.filter(
@@ -1308,8 +1342,21 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
             }`}
           >
             <span>➕</span>
-            <span>새 클리닉 일정 개설</span>
+            <span>예외 일정 추가 개설</span>
           </button>
+          {isDirectorOrAdmin && (
+            <button
+              onClick={() => setActiveTab('OPERATING_HOURS')}
+              className={`px-4 py-2.5 rounded-t-2xl font-black text-xs sm:text-sm transition flex items-center gap-1.5 ${
+                activeTab === 'OPERATING_HOURS'
+                  ? 'bg-white text-indigo-950 border-t-2 border-indigo-600 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>⚙️</span>
+              <span>상시 운영 시간</span>
+            </button>
+          )}
         </div>
 
         {/* 바디 컨텐츠 */}
@@ -2506,6 +2553,91 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   )}
                 </>
               )}
+            </div>
+          )}
+
+          {/* ⚙️ 탭 3: 요일별 상시 클리닉 자동 운영 시간 설정 (원장/관리자 전용) */}
+          {activeTab === 'OPERATING_HOURS' && isDirectorOrAdmin && (
+            <div className="space-y-4 max-w-2xl mx-auto bg-slate-50/80 p-5 sm:p-6 rounded-3xl border border-slate-200">
+              <div className="border-b border-slate-200 pb-3">
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <span>⚙️</span>
+                  <span>요일별 상시 클리닉 자동 운영 시간</span>
+                </h3>
+                <p className="text-xs text-slate-600 font-semibold mt-1">
+                  여기서 한 번만 설정해 두면 매주 일정을 새로 개설할 필요 없이 이번 주·다음 주 클리닉이 자동으로 열리고,
+                  고정 학생들도 자동 배치됩니다. (공휴일·휴원일만 시간표 탭에서 &lsquo;🔒 마감하기&rsquo;로 닫으시면 됩니다.)
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {operatingHours.map((cfg) => (
+                  <div
+                    key={cfg.dayIdx}
+                    className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border ${
+                      cfg.enabled
+                        ? 'bg-white border-indigo-200 shadow-2xs'
+                        : 'bg-slate-100/70 border-slate-200 opacity-60'
+                    }`}
+                  >
+                    <label className="flex items-center gap-2.5 cursor-pointer min-w-[90px]">
+                      <input
+                        type="checkbox"
+                        checked={cfg.enabled}
+                        onChange={(e) =>
+                          setOperatingHours((prev) =>
+                            prev.map((item) =>
+                              item.dayIdx === cfg.dayIdx ? { ...item, enabled: e.target.checked } : item
+                            )
+                          )
+                        }
+                        className="w-4 h-4 accent-indigo-600 rounded"
+                      />
+                      <span className="text-sm font-black text-slate-800">매주 {cfg.label}요일</span>
+                    </label>
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <input
+                        type="time"
+                        step="1800"
+                        disabled={!cfg.enabled}
+                        value={cfg.startTime}
+                        onChange={(e) =>
+                          setOperatingHours((prev) =>
+                            prev.map((item) =>
+                              item.dayIdx === cfg.dayIdx ? { ...item, startTime: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-bold text-slate-800 disabled:bg-slate-100"
+                      />
+                      <span className="text-slate-400 font-bold">~</span>
+                      <input
+                        type="time"
+                        step="1800"
+                        disabled={!cfg.enabled}
+                        value={cfg.endTime}
+                        onChange={(e) =>
+                          setOperatingHours((prev) =>
+                            prev.map((item) =>
+                              item.dayIdx === cfg.dayIdx ? { ...item, endTime: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 font-bold text-slate-800 disabled:bg-slate-100"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={savingOperatingHours}
+                onClick={handleSaveOperatingHours}
+                className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md transition cursor-pointer disabled:opacity-50"
+              >
+                {savingOperatingHours ? '저장 및 자동 생성 중...' : '💾 상시 운영 시간 저장 (2주치 자동 반영)'}
+              </button>
             </div>
           )}
 

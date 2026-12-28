@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
+import { ensureUpcomingAutoClinicSchedules } from '@/lib/clinicAutoEnsure';
 import {
   getNowKSTDateAndTime,
   normalizeClinicSchedule,
@@ -135,8 +136,10 @@ export async function GET(req) {
     const pin = String(searchParams.get('pin') || '').trim();
     const forceRefresh = searchParams.get('refresh') === '1';
 
-    // pin 파라미터가 없으면 일정 오픈 여부만 반환 (개인정보·명단 노출 0) + 서버 캐시 병렬 예열
+    // pin 파라미터가 없으면 일정 오픈 여부만 반환 (개인정보·명단 노출 0) + 서버 캐시 병렬 예열 + 상시 일정 자동 보장
     if (!pin) {
+      const preStore = await loadScoreStore(db).catch(() => ({}));
+      await ensureUpcomingAutoClinicSchedules(db, preStore);
       const [schedRes] = await Promise.all([
         db
           .from('clinic_schedules')

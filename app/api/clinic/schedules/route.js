@@ -4,6 +4,10 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
 import { loadScoreStore } from '@/lib/scoreStore';
 import {
+  ensureUpcomingAutoClinicSchedules,
+  getEffectiveOperatingHours,
+} from '@/lib/clinicAutoEnsure';
+import {
   generateIntervalsWithAvailability,
   generateTeacherTimetableGrid,
   generateHourlyOccupancySummary,
@@ -31,6 +35,15 @@ export async function GET(req) {
 
   try {
     const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
+    const sharedScoreStore = await loadScoreStore(db).catch(() => ({
+      studentProfiles: {},
+      clinicRegulars: {},
+      clinicRegularRequests: {},
+      clinicOperatingHours: null,
+    }));
+
+    // 🗓️ 상시 자동 운영: 향후 14일 기본 운영 요일 일정 자동 보장 (휴무 닫기한 날은 건드리지 않음)
+    await ensureUpcomingAutoClinicSchedules(db, sharedScoreStore);
 
     // 1. 활성 클리닉 일정 조회 (최근 및 향후 일정 중심)
     let query = db
@@ -155,11 +168,6 @@ export async function GET(req) {
 
     const scheduleList = rawSchedules;
     const scheduleIds = scheduleList.map((s) => s.id);
-    const sharedScoreStore = await loadScoreStore(db).catch(() => ({
-      studentProfiles: {},
-      clinicRegulars: {},
-      clinicRegularRequests: {},
-    }));
 
     if (scheduleIds.length === 0) {
       return NextResponse.json(
@@ -177,6 +185,7 @@ export async function GET(req) {
             : Object.values(sharedScoreStore.clinicRegularRequests || {}).filter(
                 (r) => r && r.status === 'PENDING'
               ),
+          operatingHours: isStudent ? undefined : getEffectiveOperatingHours(sharedScoreStore),
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );
@@ -372,6 +381,7 @@ export async function GET(req) {
       rescheduleRequests,
       clinicRegulars: sharedScoreStore.clinicRegulars || {},
       pendingRegularRequests,
+      operatingHours: getEffectiveOperatingHours(sharedScoreStore),
     });
   } catch (err) {
     console.error('clinic schedules GET error:', err);

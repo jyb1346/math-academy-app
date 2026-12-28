@@ -21,10 +21,9 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  // ⭐ 고정 클리닉 최초 등록 / 변경 요청 폼 상태
+  // ⭐ 고정 클리닉 최초 등록 / 변경 요청 폼 상태 (고정은 무조건 TEST)
   const [regWeekday, setRegWeekday] = useState(0); // 0=월 .. 6=일
   const [regStartTime, setRegStartTime] = useState('16:00');
-  const [regPurpose, setRegPurpose] = useState('TEST');
   const [showChangeRequestForm, setShowChangeRequestForm] = useState(false);
   const [changeReason, setChangeReason] = useState('');
 
@@ -105,14 +104,13 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     return DEFAULT_ARRIVAL_TIMES;
   }, [schedules, regWeekday]);
 
-  // 1) ⭐ 최초 고정 클리닉 등록
+  // 1) ⭐ 최초 고정 클리닉 등록 (무조건 📝 테스트 고정)
   const handleSetInitialRegular = async () => {
     if (!regStartTime) return alert('도착 시간을 선택해 주세요.');
     const dayLabel = WEEKDAY_LABELS_KO[regWeekday];
-    const pInfo = getClinicPurposeInfo(regPurpose);
     if (
       !confirm(
-        `매주 ${dayLabel}요일 ${regStartTime} (${pInfo.label})으로\n고정 클리닉 시간을 등록하시겠습니까?\n\n※ 한번 등록하면 매주 이 시간으로 유지되며, 변경 시 담당 선생님 확인이 필요합니다.`
+        `매주 ${dayLabel}요일 ${regStartTime} (📝 테스트)으로\n고정 클리닉 시간을 등록하시겠습니까?\n\n※ 한번 등록하면 매주 이 시간으로 유지되며, 변경 시 담당 선생님 확인이 필요합니다.`
       )
     ) {
       return;
@@ -127,13 +125,13 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
           action: 'SET_INITIAL',
           weekday: regWeekday,
           startTime: regStartTime,
-          purpose: regPurpose,
+          purpose: 'TEST',
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '등록 실패');
 
-      alert(`🎉 매주 ${dayLabel}요일 ${regStartTime} (${pInfo.label})으로 고정 등록되었습니다!`);
+      alert(`🎉 매주 ${dayLabel}요일 ${regStartTime} (📝 테스트)으로 고정 등록되었습니다!`);
       await fetchSchedules(false);
       if (onBookingUpdated) onBookingUpdated();
     } catch (err) {
@@ -157,7 +155,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
           action: 'REQUEST_CHANGE',
           weekday: regWeekday,
           startTime: regStartTime,
-          purpose: regPurpose,
+          purpose: 'TEST',
           reason: changeReason.trim(),
         }),
       });
@@ -170,6 +168,24 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
       await fetchSchedules(false);
     } catch (err) {
       alert(`요청 실패: ${err.message}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 2-B) ❌ 추가 방문 예약 취소 (고정 방문은 불가)
+  const handleCancelExtraVisit = async (booking) => {
+    if (!booking || booking.is_main) return;
+    if (!confirm(`${booking.start_time} 추가 방문 예약을 취소하시겠습니까?`)) return;
+    try {
+      setSubmitting(true);
+      const res = await fetch(`/api/clinic/bookings/${booking.id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '취소 실패');
+      await fetchSchedules(false);
+      if (onBookingUpdated) onBookingUpdated();
+    } catch (err) {
+      alert(`취소 실패: ${err.message}`);
     } finally {
       setSubmitting(false);
     }
@@ -214,7 +230,6 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     if (regularClinic) {
       setRegWeekday(Number(regularClinic.weekday) || 0);
       setRegStartTime(regularClinic.startTime || '16:00');
-      setRegPurpose(regularClinic.purpose || 'TEST');
     }
     setShowChangeRequestForm(true);
   };
@@ -308,39 +323,22 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                     )}
                   </div>
                 ) : (
-                  /* 최초 고정 등록 또는 변경 요청 폼 */
+                  /* 최초 고정 등록 또는 변경 요청 폼 (무조건 📝 테스트 고정) */
                   <div className="bg-white rounded-2xl border border-indigo-200 p-4 space-y-4">
-                    <p className="text-xs font-bold text-slate-600">
-                      {regularClinic
-                        ? '변경을 원하는 새 요일·도착 시간과 사유를 입력하면 담당 선생님 확인 후 변경됩니다.'
-                        : '매주 올 요일과 도착 시간(30분 단위)을 한 번만 정해 주세요. 정한 시간으로 매주 유지됩니다.'}
-                    </p>
-
-                    {/* 목적 선택 */}
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-black text-slate-700">1. 방문 목적 선택</label>
-                      <div className="grid grid-cols-3 gap-2">
-                        {CLINIC_PURPOSE_LIST.map((p) => (
-                          <button
-                            key={p.code}
-                            type="button"
-                            onClick={() => setRegPurpose(p.code)}
-                            className={`p-2.5 rounded-xl border-2 text-center transition cursor-pointer ${
-                              regPurpose === p.code
-                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
-                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            <div className="text-base">{p.emoji}</div>
-                            <div className="text-xs font-black mt-0.5">{p.label}</div>
-                          </button>
-                        ))}
-                      </div>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="text-xs font-bold text-slate-600">
+                        {regularClinic
+                          ? '변경을 원하는 새 요일·도착 시간과 사유를 입력하면 담당 선생님 확인 후 변경됩니다.'
+                          : '매주 테스트 보러 올 요일과 도착 시간(30분 단위)을 한 번만 정해 주세요.'}
+                      </p>
+                      <span className="text-[11px] font-black px-2.5 py-1 rounded-xl bg-indigo-100 text-indigo-800 border border-indigo-200">
+                        📝 주간 테스트 고정
+                      </span>
                     </div>
 
                     {/* 요일 선택 */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-black text-slate-700">2. 매주 올 요일 선택</label>
+                      <label className="text-xs font-black text-slate-700">1. 매주 올 요일 선택</label>
                       <div className="grid grid-cols-7 gap-1.5">
                         {WEEKDAY_LABELS_KO.map((label, idx) => (
                           <button
@@ -364,7 +362,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                     {/* 도착 시간 선택 (30분 단위) */}
                     <div className="space-y-1.5">
                       <label className="text-xs font-black text-slate-700">
-                        3. 도착 시간 선택 (30분 단위)
+                        2. 도착 시간 선택 (30분 단위)
                       </label>
                       <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-40 overflow-y-auto p-0.5">
                         {regularTimeOptions.map((t) => (
@@ -386,7 +384,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
 
                     {regularClinic && showChangeRequestForm && (
                       <div className="space-y-1.5">
-                        <label className="text-xs font-black text-slate-700">4. 변경 사유</label>
+                        <label className="text-xs font-black text-slate-700">3. 변경 사유</label>
                         <input
                           type="text"
                           value={changeReason}
@@ -495,6 +493,17 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                                     <span className={`text-[10px] px-1.5 py-0.5 rounded border ${pInfo.badgeClass}`}>
                                       {pInfo.emoji} {pInfo.label}
                                     </span>
+                                    {!b.is_main && b.status === 'BOOKED' && (
+                                      <button
+                                        type="button"
+                                        disabled={submitting}
+                                        onClick={() => handleCancelExtraVisit(b)}
+                                        title="추가 방문 취소"
+                                        className="ml-0.5 text-rose-500 hover:text-rose-700 font-black cursor-pointer"
+                                      >
+                                        ✕
+                                      </button>
+                                    )}
                                   </span>
                                 );
                               })}

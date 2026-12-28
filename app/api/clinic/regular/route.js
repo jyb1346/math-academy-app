@@ -212,7 +212,7 @@ export async function POST(req) {
       const nextRegular = {
         weekday: wd,
         startTime: String(startTime).trim(),
-        purpose: normalizeClinicPurpose(purpose),
+        purpose: 'TEST', // 메인 고정 클리닉은 무조건 테스트 고정
         updated_at: nowIso,
         setBy: user.name || '학생',
       };
@@ -244,7 +244,7 @@ export async function POST(req) {
         requested: {
           weekday: wd,
           startTime: String(startTime).trim(),
-          purpose: normalizeClinicPurpose(purpose),
+          purpose: 'TEST',
         },
         reason: String(reason).trim(),
         status: 'PENDING',
@@ -280,7 +280,7 @@ export async function POST(req) {
       const nextRegular = {
         weekday: wd,
         startTime: String(startTime).trim(),
-        purpose: normalizeClinicPurpose(purpose),
+        purpose: 'TEST',
         updated_at: nowIso,
         setBy: user.name || '선생님',
       };
@@ -312,7 +312,7 @@ export async function POST(req) {
       const nextRegular = {
         weekday: Number(pending.requested.weekday),
         startTime: pending.requested.startTime,
-        purpose: normalizeClinicPurpose(pending.requested.purpose),
+        purpose: 'TEST',
         updated_at: nowIso,
         setBy: user.name || '선생님',
       };

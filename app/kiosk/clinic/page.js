@@ -56,11 +56,10 @@ export default function KioskClinicPage() {
   const [matchedStudents, setMatchedStudents] = useState([]);
   const [schedules, setSchedules] = useState([]);
 
-  // Step 2: 선택된 본인 학생 & 도착 시간 선택 (최초 고정 등록 OR 추가 방문)
+  // Step 2: 선택된 본인 학생 & 도착 시간 선택 (최초 고정 등록=무조건 테스트 OR 추가 방문)
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [regWeekday, setRegWeekday] = useState(0);
   const [regStartTime, setRegStartTime] = useState('16:00');
-  const [regPurpose, setRegPurpose] = useState('TEST');
 
   const [selectedScheduleId, setSelectedScheduleId] = useState('');
   const [extraStartTime, setExtraStartTime] = useState('');
@@ -153,7 +152,6 @@ export default function KioskClinicPage() {
     setSelectedStudent(st);
     setExtraStartTime('');
     setExtraPurpose('SUPPLEMENT');
-    setRegPurpose('TEST');
     const firstEligible = (allScheds || []).find((s) => isScheduleEligibleForStudent(s, st));
     setSelectedScheduleId(firstEligible?.id || '');
     if (firstEligible) {
@@ -261,7 +259,7 @@ export default function KioskClinicPage() {
     return DEFAULT_ARRIVAL_TIMES;
   }, [eligibleSchedules, regWeekday]);
 
-  // ⭐ 최초 고정 클리닉 등록
+  // ⭐ 최초 고정 클리닉 등록 (무조건 📝 테스트 고정)
   const handleSubmitInitialRegular = async () => {
     if (!selectedStudent || !regStartTime) return;
     try {
@@ -274,17 +272,16 @@ export default function KioskClinicPage() {
           studentId: selectedStudent.id,
           weekday: regWeekday,
           startTime: regStartTime,
-          purpose: regPurpose,
+          purpose: 'TEST',
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '등록 실패');
 
-      const pInfo = getClinicPurposeInfo(regPurpose);
       setCompletedResult({
         studentName: selectedStudent.name,
-        subtitle: '매주 고정 클리닉 시간이 등록되었습니다!',
-        detail: `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 · ${regStartTime} 도착 (${pInfo.emoji} ${pInfo.label})`,
+        subtitle: '매주 고정 클리닉(테스트) 시간이 등록되었습니다!',
+        detail: `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 · ${regStartTime} 도착 (📝 테스트)`,
       });
     } catch (err) {
       alert(`등록 실패: ${err.message}`);
@@ -531,7 +528,7 @@ export default function KioskClinicPage() {
             </div>
           </div>
         ) : !myRegular ? (
-          /* Step 2-A: 고정 클리닉이 아직 없는 학생 -> 매주 고정 요일 + 도착 시간 최초 등록 */
+          /* Step 2-A: 고정 클리닉이 아직 없는 학생 -> 매주 고정 요일 + 도착 시간 최초 등록 (무조건 📝 테스트) */
           <div className="bg-white rounded-3xl border-2 border-indigo-200 shadow-lg p-6 sm:p-8 space-y-6">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
@@ -542,31 +539,13 @@ export default function KioskClinicPage() {
                   한 번 정한 요일·시간으로 매주 유지됩니다. (변경은 담당 선생님께 요청)
                 </p>
               </div>
+              <span className="text-xs font-black px-3 py-1.5 rounded-xl bg-indigo-100 text-indigo-800 border border-indigo-200">
+                📝 주간 테스트 고정
+              </span>
             </div>
 
             <div className="space-y-2">
-              <div className="text-sm font-black text-slate-700">1. 방문 목적</div>
-              <div className="grid grid-cols-3 gap-3">
-                {CLINIC_PURPOSE_LIST.map((p) => (
-                  <button
-                    key={p.code}
-                    type="button"
-                    onClick={() => setRegPurpose(p.code)}
-                    className={`p-4 rounded-2xl border-2 text-center transition cursor-pointer ${
-                      regPurpose === p.code
-                        ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
-                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-indigo-50'
-                    }`}
-                  >
-                    <div className="text-2xl">{p.emoji}</div>
-                    <div className="text-base font-black mt-1">{p.label}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="text-sm font-black text-slate-700">2. 매주 올 요일</div>
+              <div className="text-sm font-black text-slate-700">1. 매주 올 요일</div>
               <div className="grid grid-cols-7 gap-2">
                 {WEEKDAY_LABELS_KO.map((label, idx) => (
                   <button
@@ -586,7 +565,7 @@ export default function KioskClinicPage() {
             </div>
 
             <div className="space-y-2">
-              <div className="text-sm font-black text-slate-700">3. 도착 시간 (30분 단위)</div>
+              <div className="text-sm font-black text-slate-700">2. 도착 시간 (30분 단위)</div>
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2.5">
                 {regularTimeOptions.map((t) => (
                   <button
@@ -613,7 +592,7 @@ export default function KioskClinicPage() {
             >
               {submitting
                 ? '등록 중...'
-                : `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 ${regStartTime} (${getClinicPurposeInfo(regPurpose).label}) 고정 등록 완료`}
+                : `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 ${regStartTime} (📝 테스트) 고정 등록 완료`}
             </button>
           </div>
         ) : (

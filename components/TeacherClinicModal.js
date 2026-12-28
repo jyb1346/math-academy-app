@@ -1876,7 +1876,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                             <div>
                               <div className="flex items-center gap-2 flex-wrap">
                                 <h4 className="text-sm sm:text-base font-black text-slate-900">
-                                  실시간 재실 현황 & 귀가 카운트다운
+                                  실시간 재실 현황 (등원 경과 시간)
                                 </h4>
                                 <span className="bg-indigo-600 text-white text-[10.5px] font-black px-2.5 py-0.5 rounded-full shadow-2xs">
                                   재실 {clinicAttendanceGroups.activeList.length}명
@@ -1887,8 +1887,8 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                   </span>
                                 )}
                               </div>
-                                <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                                출석 시각부터 신청 시간({formatDurationLabel(currentSchedule.duration_minutes || 120)}) 기준 실시간 카운트다운이 동작합니다. (외출 시 [외출]을 누르면 시간이 멈추고 [복귀] 시 자동 연장됩니다)
+                              <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                                출석 시각부터 현재까지 공부한 경과 시간이 실시간으로 표시됩니다. 당일 분량 완료 시 [퇴실]을 눌러주세요.
                               </p>
                             </div>
                           </div>
@@ -1947,15 +1947,14 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                   🌱 현재 출석 체크된 재실 학생이 없습니다.
                                 </p>
                                 <p className="text-[11px] text-slate-400 mt-1">
-                                  아래 시간표의 학생 카드에서 <span className="text-emerald-700 font-black">[출석]</span> 버튼을 누르면 즉시 실시간 귀가 카운트다운이 시작됩니다.
+                                  아래 시간표의 학생 카드를 누르면 등원(출석) 처리되며 경과 시간 측정이 시작됩니다.
                                 </p>
                               </div>
                             ) : countdownViewMode === 'SLIM_BAR' ? (
                               /* 📋 모드 1: 한눈에 보기 (슬림 가로 바 목록 - 모니터 20~30명 / 모바일 8~10명 바로 보임) */
                               <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
                                 {clinicAttendanceGroups.activeList.map((st) => {
-                                  const isOverdue = !st.isPaused && st.remainingMins <= 0;
-                                  const isImminent = !st.isPaused && !isOverdue && st.remainingMins <= 15;
+                                  const elapsedMins = Math.max(0, (st.targetDuration || 0) - (st.remainingMins || 0));
 
                                   return (
                                     <div
@@ -1963,42 +1962,29 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                       className={`px-3 py-2 rounded-xl border transition shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
                                         st.isPaused
                                           ? 'bg-amber-50/90 border-amber-300 ring-1 ring-amber-400'
-                                          : isOverdue
-                                          ? 'bg-rose-50/90 border-rose-300 ring-1 ring-rose-400'
-                                          : isImminent
-                                          ? 'bg-amber-50/80 border-amber-300'
                                           : 'bg-white border-slate-200 hover:border-indigo-300'
                                       }`}
                                     >
-                                      {/* Left: 이름 + 남은시간 뱃지 + 등원~귀가 시각 */}
+                                      {/* Left: 이름 + 등원 경과 시간 뱃지 + 등원 시각 */}
                                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                                         <span className="text-xs sm:text-sm font-black text-slate-900 whitespace-nowrap">
                                           👤 {st.studentName}
                                         </span>
 
-                                        {/* 뱃지 */}
                                         {st.isPaused ? (
                                           <span className="bg-amber-500 text-white text-[10.5px] font-black px-2 py-0.5 rounded-md animate-pulse whitespace-nowrap flex items-center gap-0.5 shadow-2xs">
                                             <span>🏃</span>
                                             <span>외출 {st.curOutMins}분째</span>
                                           </span>
-                                        ) : isOverdue ? (
-                                          <span className="bg-rose-600 text-white text-[10.5px] font-black px-2 py-0.5 rounded-md animate-pulse whitespace-nowrap shadow-2xs">
-                                            🚨 {Math.abs(st.remainingMins)}분 초과
-                                          </span>
-                                        ) : isImminent ? (
-                                          <span className="bg-amber-500 text-white text-[10.5px] font-black px-2 py-0.5 rounded-md animate-pulse whitespace-nowrap shadow-2xs">
-                                            ⚠️ {st.remainingMins}분 남음
-                                          </span>
                                         ) : (
                                           <span className="bg-emerald-600 text-white text-[10.5px] font-black px-2 py-0.5 rounded-md whitespace-nowrap shadow-2xs">
-                                            ⏳ {Math.floor(st.remainingMins / 60) > 0 ? `${Math.floor(st.remainingMins / 60)}h ` : ''}{st.remainingMins % 60}m 남음
+                                            ⏱️ {formatDurationLabel(elapsedMins)} 경과
                                           </span>
                                         )}
 
-                                        {/* 시간 표시 */}
+                                        {/* 등원 시각 표시 (종료 시각 고정 없음) */}
                                         <span className="font-mono font-bold text-xs text-indigo-950 bg-indigo-50/70 border border-indigo-100 px-1.5 py-0.5 rounded-md whitespace-nowrap">
-                                          🕒 {st.checkInStr}~{st.expectedEndStr}
+                                          🕒 {st.checkInStr} 등원
                                         </span>
 
                                         {/* 시간수정 버튼 */}
@@ -2069,12 +2055,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                               /* 🗂️ 모드 2: 컴팩트 카드 뷰 (모바일 2열 / PC 4~5열로 고밀도 카드 배치) */
                               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
                                 {clinicAttendanceGroups.activeList.map((st) => {
-                                  const isOverdue = !st.isPaused && st.remainingMins <= 0;
-                                  const isImminent = !st.isPaused && !isOverdue && st.remainingMins <= 15;
-                                  const progressPercent = Math.min(
-                                    100,
-                                    Math.max(0, Math.round(((st.targetDuration - st.remainingMins) / st.targetDuration) * 100))
-                                  );
+                                  const elapsedMins = Math.max(0, (st.targetDuration || 0) - (st.remainingMins || 0));
 
                                   return (
                                     <div
@@ -2082,43 +2063,30 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                       className={`p-2.5 rounded-2xl border transition shadow-2xs flex flex-col justify-between gap-2 ${
                                         st.isPaused
                                           ? 'bg-amber-50/90 border-amber-300 ring-2 ring-amber-400'
-                                          : isOverdue
-                                          ? 'bg-rose-50/90 border-rose-300 ring-2 ring-rose-400'
-                                          : isImminent
-                                          ? 'bg-amber-50/80 border-amber-300'
                                           : 'bg-white border-slate-200 hover:border-indigo-300'
                                       }`}
                                     >
-                                      {/* 상단: 이름 + 남은시간 뱃지 */}
+                                      {/* 상단: 이름 + 경과시간 뱃지 */}
                                       <div className="flex items-center justify-between gap-1">
                                         <span className="text-xs sm:text-sm font-black text-slate-900 truncate">
                                           👤 {st.studentName}
                                         </span>
-                                        {/* 뱃지 */}
                                         {st.isPaused ? (
                                           <span className="bg-amber-500 text-white text-[9.5px] font-black px-1.5 py-0.5 rounded-md animate-pulse whitespace-nowrap shrink-0">
                                             🏃 {st.curOutMins}m 외출
                                           </span>
-                                        ) : isOverdue ? (
-                                          <span className="bg-rose-600 text-white text-[9.5px] font-black px-1.5 py-0.5 rounded-md animate-pulse whitespace-nowrap shrink-0">
-                                            🚨 +{Math.abs(st.remainingMins)}m
-                                          </span>
-                                        ) : isImminent ? (
-                                          <span className="bg-amber-500 text-white text-[9.5px] font-black px-1.5 py-0.5 rounded-md animate-pulse whitespace-nowrap shrink-0">
-                                            ⚠️ {st.remainingMins}m
-                                          </span>
                                         ) : (
                                           <span className="bg-emerald-600 text-white text-[9.5px] font-black px-1.5 py-0.5 rounded-md whitespace-nowrap shrink-0">
-                                            ⏳ {Math.floor(st.remainingMins / 60) > 0 ? `${Math.floor(st.remainingMins / 60)}h ` : ''}{st.remainingMins % 60}m
+                                            ⏱️ {formatDurationLabel(elapsedMins)}
                                           </span>
                                         )}
                                       </div>
 
-                                      {/* 중앙: 시간 + 수정 */}
+                                      {/* 중앙: 등원 시각 + 수정 */}
                                       <div className="bg-slate-50/90 rounded-lg p-1.5 border border-slate-200/80 space-y-1">
                                         <div className="flex items-center justify-between gap-1 text-[11px]">
                                           <span className="font-mono font-black text-indigo-950 whitespace-nowrap tracking-tight">
-                                            🕒 {st.checkInStr}~{st.expectedEndStr}
+                                            🕒 {st.checkInStr} 등원
                                           </span>
                                           <button
                                             type="button"
@@ -2128,20 +2096,6 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                           >
                                             ✏️
                                           </button>
-                                        </div>
-                                        <div className="w-full bg-slate-200 h-1 rounded-full overflow-hidden">
-                                          <div
-                                            className={`h-full rounded-full ${
-                                              st.isPaused
-                                                ? 'bg-amber-500'
-                                                : isOverdue
-                                                ? 'bg-rose-500'
-                                                : isImminent
-                                                ? 'bg-amber-500'
-                                                : 'bg-emerald-500'
-                                            }`}
-                                            style={{ width: `${progressPercent}%` }}
-                                          />
                                         </div>
                                       </div>
 

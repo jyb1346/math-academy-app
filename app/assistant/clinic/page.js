@@ -138,7 +138,7 @@ export default function AssistantClinicPage() {
       const durationMins = Math.max(0, endM - startM);
 
       let liveCategory = 'UPCOMING'; // 'LATE' | 'PRESENT' | 'UPCOMING' | 'DONE'
-      let remainingMins = null;
+      let elapsedMins = 0;
       let lateMins = 0;
 
       if (b.status === 'ABSENT' || b.departed_at) {
@@ -147,11 +147,12 @@ export default function AssistantClinicPage() {
         liveCategory = 'PRESENT';
         if (b.attended_at) {
           const attendedMs = new Date(b.attended_at).getTime();
-          const elapsedMins =
-            Math.floor((liveNow.getTime() - attendedMs) / 60000) - (b.total_pause_minutes || 0);
-          remainingMins = durationMins - elapsedMins;
+          elapsedMins = Math.max(
+            0,
+            Math.floor((liveNow.getTime() - attendedMs) / 60000) - (b.total_pause_minutes || 0)
+          );
         } else {
-          remainingMins = endM - currentKstMins;
+          elapsedMins = Math.max(0, currentKstMins - startM);
         }
       } else {
         if (currentKstMins >= startM + 5) {
@@ -168,7 +169,7 @@ export default function AssistantClinicPage() {
         endM,
         durationMins,
         liveCategory,
-        remainingMins,
+        elapsedMins,
         lateMins,
       };
     });
@@ -195,7 +196,7 @@ export default function AssistantClinicPage() {
     () =>
       classifiedBookings
         .filter((b) => b.liveCategory === 'PRESENT')
-        .sort((a, b) => (a.remainingMins ?? 999) - (b.remainingMins ?? 999)),
+        .sort((a, b) => (b.elapsedMins || 0) - (a.elapsedMins || 0)),
     [classifiedBookings]
   );
 
@@ -559,55 +560,40 @@ export default function AssistantClinicPage() {
               </div>
             )}
 
-            {/* 2️⃣ 상단 1줄 슬림 바: 현재 재실 중 카운트다운 */}
+            {/* 2️⃣ 상단 1줄 슬림 바: 현재 재실 중 (등원 경과 시간) */}
             {presentBookings.length > 0 && (
               <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black text-emerald-900 shrink-0">
                   🟢 현재 재실 중 ({presentBookings.length}명):
                 </span>
                 <div className="flex flex-wrap gap-1.5">
-                  {presentBookings.map((b) => {
-                    const isOver = b.remainingMins !== null && b.remainingMins <= 0;
-                    return (
-                      <div
-                        key={b.id}
-                        className={`px-2.5 py-1 rounded-xl border text-xs font-black flex items-center gap-1.5 shadow-2xs ${
-                          isOver
-                            ? 'bg-amber-50 border-amber-300 text-amber-950'
-                            : 'bg-white border-emerald-300 text-emerald-950'
-                        }`}
+                  {presentBookings.map((b) => (
+                    <div
+                      key={b.id}
+                      className="px-2.5 py-1 rounded-xl border text-xs font-black flex items-center gap-1.5 shadow-2xs bg-white border-emerald-300 text-emerald-950"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openDetailModal(b)}
+                        className="hover:underline cursor-pointer"
                       >
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(b)}
-                          className="hover:underline cursor-pointer"
-                        >
-                          {b.student?.name}
-                        </button>
-                        <span
-                          className={`text-[10.5px] font-extrabold tabular-nums ${
-                            isOver ? 'text-rose-600' : 'text-emerald-700'
-                          }`}
-                        >
-                          {isOver
-                            ? '하원시간 도달'
-                            : b.remainingMins !== null
-                            ? `남은 ${formatDurationLabel(b.remainingMins)}`
-                            : ''}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handlePatchBooking(b.id, { departed_at: new Date().toISOString() })
-                          }
-                          className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-900 text-white cursor-pointer"
-                          title="하원 체크"
-                        >
-                          하원
-                        </button>
-                      </div>
-                    );
-                  })}
+                        {b.student?.name}
+                      </button>
+                      <span className="text-[10.5px] font-extrabold tabular-nums text-emerald-700">
+                        ⏱️ {formatDurationLabel(b.elapsedMins || 0)} 경과
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePatchBooking(b.id, { departed_at: new Date().toISOString() })
+                        }
+                        className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-900 text-white cursor-pointer"
+                        title="하원 체크"
+                      >
+                        하원
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

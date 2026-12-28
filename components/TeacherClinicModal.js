@@ -61,6 +61,8 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
 
   // 뷰 모드 (타임테이블 뷰 vs 명단 테이블 뷰)
   const [viewMode, setViewMode] = useState('TIMELINE'); // 'TIMELINE' | 'LIST'
+  // 공용 클리닉 학생 필터: 전체 학생 vs 내 담당 학생만
+  const [studentScopeFilter, setStudentScopeFilter] = useState('ALL'); // 'ALL' | 'MINE'
   // 개설자 필터: 기본은 본인 클리닉만 표시 (원장/관리자는 전체 선생님 클리닉 토글 가능)
   const [scheduleOwnerFilter, setScheduleOwnerFilter] = useState('MINE'); // 'MINE' | 'ALL'
   const cacheKey = `clinic_schedules_teacher_${user?.id || 'anon'}`;
@@ -102,7 +104,6 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
   const [targetClassIds, setTargetClassIds] = useState([]);
   const [targetStudentIds, setTargetStudentIds] = useState([]);
   const [studentSearchKeyword, setStudentSearchKeyword] = useState('');
-  const [showUnbookedList, setShowUnbookedList] = useState(false);
 
   // ⏱️ 실시간 재실 & 출석 카운트다운 타이머 (5초마다 자동 갱신)
   const [liveNow, setLiveNow] = useState(() => new Date());
@@ -244,7 +245,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
         setSelectedScheduleId(fetchedList[0].id);
       } else {
         setSelectedScheduleId(null);
-        setActiveTab('CREATE');
+        if (user?.role === 'HEAD_TEACHER' || user?.role === 'ADMIN') {
+          setActiveTab('CREATE');
+        }
       }
     } catch (err) {
       console.error('fetchClinicData error:', err);
@@ -376,6 +379,27 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       unbookedRows,
     };
   }, [students, classes, classStudents, currentUserId, clinicRegulars, schedules]);
+
+  const myStudentIdSet = useMemo(
+    () => new Set((myRosterSummary.rows || []).map((r) => String(r.student.id))),
+    [myRosterSummary.rows]
+  );
+
+  // 공용(학원 전체) 상시 일정 여부 및 권한 헬퍼
+  const isSharedPublicSchedule = Boolean(
+    currentSchedule && (!currentSchedule.teacher_id || currentSchedule.target_type === 'ALL')
+  );
+  const canManageSchedule = Boolean(
+    currentSchedule && (isDirectorOrAdmin || !isSharedPublicSchedule)
+  );
+  const canManageStudentId = (studentId) => {
+    if (isDirectorOrAdmin || !isSharedPublicSchedule) return true;
+    return myStudentIdSet.has(String(studentId));
+  };
+  const canManageBooking = (booking) => {
+    if (!booking) return false;
+    return canManageStudentId(booking.student_id);
+  };
 
   const filteredRosterRows = useMemo(() => {
     return myRosterSummary.rows.filter((r) => {
@@ -537,12 +561,14 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     );
   }, [scheduleTargetStudents, bookedStudentIdSet]);
 
-  // ⏱️ 실시간 재실 & 퇴실 학생 그룹 계산 (출석 시점 기준 예약시간 카운트다운)
+  // ⏱️ 실시간 재실 & 퇴실 학생 그룹 계산 (출석 시점 기준 경과 시간)
   const clinicAttendanceGroups = useMemo(() => {
     if (!currentSchedule || !currentSchedule.bookings) return { activeList: [], departedList: [] };
 
     const attendedBookings = (currentSchedule.bookings || []).filter(
-      (b) => b.status === 'ATTENDED'
+      (b) =>
+        b.status === 'ATTENDED' &&
+        (studentScopeFilter !== 'MINE' || myStudentIdSet.has(String(b.student_id)))
     );
 
     const studentMap = {};
@@ -666,7 +692,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     departedList.sort((a, b) => (a.studentName || '').localeCompare(b.studentName || '', 'ko'));
 
     return { activeList, departedList };
-  }, [currentSchedule, liveNow]);
+  }, [currentSchedule, liveNow, studentScopeFilter, myStudentIdSet]);
 
   // 지난주(또는 가장 최근 주) 시간표 그대로 복사
   const handleCopyPreviousWeek = () => {
@@ -1323,26 +1349,6 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     }
   };
 
-  // 📲 미신청 학생들에게 클리닉 신청 안내 푸시 알림 발송 (선생님 전용)
-  const handleSendUnbookedClinicReminder = async () => {
-    if (!currentSchedule || unbookedStudents.length === 0) {
-      return alert('미신청 학생이 없습니다.');
-    }
-    if (!confirm(`[${currentSchedule.date} ${currentSchedule.title}]\n아직 클리닉을 신청하지 않은 학생 ${unbookedStudents.length}명에게 신청 안내 푸시 알림을 발송하시겠습니까?`)) {
-      return;
-    }
-    try {
-      const res = await fetch(`/api/clinic/schedules/${currentSchedule.id}/remind`, {
-        method: 'POST',
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '발송 실패');
-      alert(`📢 미신청 학생 ${data.sentCount || unbookedStudents.length}명에게 클리닉 신청 안내 푸시 알림을 발송했습니다!`);
-    } catch (err) {
-      alert(`알림 발송 실패: ${err.message}`);
-    }
-  };
-
   // 🎯 학생 시간 변경 승인 핸들러
   const handleApproveReschedule = async (reqItem) => {
     const studentName = students.find((s) => s.id === reqItem.student_id)?.name || reqItem.user?.name || '학생';
@@ -1450,22 +1456,6 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     });
   };
 
-  // ⚠️ 미신청 학생 명단 복사 (카톡 안내용)
-  const handleCopyUnbookedKakao = () => {
-    if (!currentSchedule || unbookedStudents.length === 0) return;
-    let text = `[품수학 ⏰ ${currentSchedule.date} 클리닉 미신청 학생 (${unbookedStudents.length}명)]\n`;
-    unbookedStudents.forEach((s) => {
-      text += `▪️ ${s.name}${s.class_name ? ` (${s.class_name})` : ''}\n`;
-    });
-    text += `\n아직 신청하지 않은 학생은 앱에 접속하여 원하시는 시간대를 신청해 주세요!`;
-
-    navigator.clipboard.writeText(text).then(() => {
-      alert('📋 미신청 학생 명단이 복사되었습니다!\n단톡방 등에 붙여넣기(Ctrl+V)하여 안내하실 수 있습니다.');
-    }).catch(() => {
-      prompt('아래 내용을 복사하세요:', text);
-    });
-  };
-
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
       <div className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh]">
@@ -1530,17 +1520,19 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
               </span>
             )}
           </button>
-          <button
-            onClick={() => setActiveTab('CREATE')}
-            className={`px-4 py-2.5 rounded-t-2xl font-black text-xs sm:text-sm transition flex items-center gap-1.5 ${
-              activeTab === 'CREATE'
-                ? 'bg-white text-indigo-950 border-t-2 border-indigo-600 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <span>➕</span>
-            <span>예외 일정 추가 개설</span>
-          </button>
+          {isDirectorOrAdmin && (
+            <button
+              onClick={() => setActiveTab('CREATE')}
+              className={`px-4 py-2.5 rounded-t-2xl font-black text-xs sm:text-sm transition flex items-center gap-1.5 ${
+                activeTab === 'CREATE'
+                  ? 'bg-white text-indigo-950 border-t-2 border-indigo-600 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <span>➕</span>
+              <span>예외 일정 추가 개설</span>
+            </button>
+          )}
           {isDirectorOrAdmin && (
             <button
               onClick={() => setActiveTab('OPERATING_HOURS')}
@@ -1583,12 +1575,14 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                 <div className="py-16 text-center space-y-3 bg-slate-50 rounded-3xl border border-dashed border-slate-300">
                   <div className="text-3xl">📅</div>
                   <p className="text-sm font-bold text-slate-600">개설된 클리닉 일정이 없습니다.</p>
-                  <button
-                    onClick={() => setActiveTab('CREATE')}
-                    className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2 rounded-xl shadow-xs transition"
-                  >
-                    + 새 클리닉 일정 개설하기
-                  </button>
+                  {isDirectorOrAdmin && (
+                    <button
+                      onClick={() => setActiveTab('CREATE')}
+                      className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2 rounded-xl shadow-xs transition"
+                    >
+                      + 새 클리닉 일정 개설하기
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -1648,12 +1642,14 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                       <p className="text-sm font-bold text-slate-600">
                         내가 개설한 클리닉 일정이 아직 없습니다.
                       </p>
-                      <button
-                        onClick={() => setActiveTab('CREATE')}
-                        className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2 rounded-xl shadow-xs transition cursor-pointer"
-                      >
-                        + 새 클리닉 일정 개설하기
-                      </button>
+                      {isDirectorOrAdmin && (
+                        <button
+                          onClick={() => setActiveTab('CREATE')}
+                          className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2 rounded-xl shadow-xs transition cursor-pointer"
+                        >
+                          + 새 클리닉 일정 개설하기
+                        </button>
+                      )}
                     </div>
                   ) : (
                   <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -1848,19 +1844,23 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                           >
                             📋 명단 복사
                           </button>
-                          <button
-                            onClick={handleToggleScheduleActive}
-                            className="text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-2.5 py-1.5 rounded-xl transition"
-                          >
-                            {currentSchedule.is_active ? '🔒 마감하기' : '🔓 다시 열기'}
-                          </button>
-                          <button
-                            onClick={handleDeleteSchedule}
-                            className="text-xs bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold px-2 py-1.5 rounded-xl transition border border-rose-200"
-                            title="일정 삭제"
-                          >
-                            🗑️
-                          </button>
+                          {canManageSchedule && (
+                            <>
+                              <button
+                                onClick={handleToggleScheduleActive}
+                                className="text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-2.5 py-1.5 rounded-xl transition"
+                              >
+                                {currentSchedule.is_active ? '🔒 마감하기' : '🔓 다시 열기'}
+                              </button>
+                              <button
+                                onClick={handleDeleteSchedule}
+                                className="text-xs bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold px-2 py-1.5 rounded-xl transition border border-rose-200"
+                                title="일정 삭제"
+                              >
+                                🗑️
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -1887,23 +1887,52 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                           </button>
                         </div>
 
-                        <div className="flex items-center bg-slate-100 p-0.5 rounded-xl text-xs font-black shrink-0">
-                          <button
-                            onClick={() => setViewMode('TIMELINE')}
-                            className={`px-3 py-1 rounded-lg transition ${
-                              viewMode === 'TIMELINE' ? 'bg-white text-indigo-950 shadow-xs' : 'text-slate-600'
-                            }`}
-                          >
-                            📊 30분 타임라인
-                          </button>
-                          <button
-                            onClick={() => setViewMode('LIST')}
-                            className={`px-3 py-1 rounded-lg transition ${
-                              viewMode === 'LIST' ? 'bg-white text-indigo-950 shadow-xs' : 'text-slate-600'
-                            }`}
-                          >
-                            📋 예약자 명단
-                          </button>
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          {myRosterSummary.totalCount > 0 && (
+                            <div className="flex items-center bg-indigo-50/80 p-0.5 rounded-xl text-xs font-black border border-indigo-200/80">
+                              <button
+                                type="button"
+                                onClick={() => setStudentScopeFilter('ALL')}
+                                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                                  studentScopeFilter === 'ALL'
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'text-indigo-800 hover:text-indigo-950'
+                                }`}
+                              >
+                                🏫 전체 학생
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setStudentScopeFilter('MINE')}
+                                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                                  studentScopeFilter === 'MINE'
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'text-indigo-800 hover:text-indigo-950'
+                                }`}
+                              >
+                                👤 내 담당 학생만
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="flex items-center bg-slate-100 p-0.5 rounded-xl text-xs font-black shrink-0">
+                            <button
+                              onClick={() => setViewMode('TIMELINE')}
+                              className={`px-3 py-1 rounded-lg transition ${
+                                viewMode === 'TIMELINE' ? 'bg-white text-indigo-950 shadow-xs' : 'text-slate-600'
+                              }`}
+                            >
+                              📊 30분 타임라인
+                            </button>
+                            <button
+                              onClick={() => setViewMode('LIST')}
+                              className={`px-3 py-1 rounded-lg transition ${
+                                viewMode === 'LIST' ? 'bg-white text-indigo-950 shadow-xs' : 'text-slate-600'
+                              }`}
+                            >
+                              📋 예약자 명단
+                            </button>
+                          </div>
                         </div>
                       </div>
 
@@ -1999,88 +2028,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                         </div>
                       )}
 
-                      {/* ⏳ 미신청 학생 명단 패널 (접힘 기본) */}
-                      <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-3.5 sm:p-4 space-y-3">
-                        <div className="flex items-center justify-between flex-wrap gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-base">⏳</span>
-                            <span className="text-xs sm:text-sm font-black text-amber-950">
-                              클리닉 미신청 학생 ({unbookedStudents.length}명)
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {unbookedStudents.length > 0 && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={handleSendUnbookedClinicReminder}
-                                  className="text-xs bg-gradient-to-r from-rose-500 to-indigo-600 hover:from-rose-600 hover:to-indigo-700 text-white font-black px-3 py-1.5 rounded-xl transition shadow-xs flex items-center gap-1 active:scale-95"
-                                  title="미신청 학생들에게 푸시 알림 발송"
-                                >
-                                  <span>📲</span>
-                                  <span>미신청 알림 발송</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={handleCopyUnbookedKakao}
-                                  className="text-xs bg-amber-200 hover:bg-amber-300 text-amber-950 font-black px-2.5 py-1.5 rounded-xl transition shadow-2xs flex items-center gap-1"
-                                  title="카카오톡 전송용 미신청 학생 명단 복사"
-                                >
-                                  <span>📋</span>
-                                  <span>명단 복사</span>
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setShowUnbookedList((prev) => !prev)}
-                              className="text-xs bg-white text-amber-900 border border-amber-200 font-bold px-2.5 py-1.5 rounded-xl hover:bg-amber-50 transition"
-                            >
-                              {showUnbookedList ? '▲ 접기' : '▼ 펼치기'}
-                            </button>
-                          </div>
-                        </div>
-
-                        {showUnbookedList && (
-                          <div className="space-y-2 pt-1">
-                            {unbookedStudents.length === 0 ? (
-                              <p className="text-xs text-emerald-700 font-bold py-3 text-center bg-emerald-50 rounded-xl border border-emerald-200">
-                                🎉 모든 대상 학생이 클리닉 신청을 완료했습니다!
-                              </p>
-                            ) : (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-56 overflow-y-auto p-1">
-                                {unbookedStudents.map((s) => (
-                                  <div
-                                    key={s.id}
-                                    className="bg-white p-2.5 rounded-xl border border-amber-200/80 flex items-center justify-between text-xs shadow-2xs"
-                                  >
-                                    <div>
-                                      <div className="font-extrabold text-slate-800 flex items-center gap-1">
-                                        <span>👤</span>
-                                        <span>{s.name}</span>
-                                      </div>
-                                      <div className="text-[10.5px] text-slate-400 font-normal">
-                                        {s.class_name ? `[${s.class_name}] ` : ''}
-                                        {s.parent_phone || '연락처 없음'}
-                                      </div>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenProxyModal(s.id)}
-                                      className="text-[10px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold px-2 py-1 rounded-lg border border-indigo-200 transition shrink-0 active:scale-95"
-                                      title="선생님이 대신 일정 배정하기"
-                                    >
-                                      + 대리 배정
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* ⏱️ 실시간 재실 & 귀가 카운트다운 패널 (출석 누른 시각부터 카운트다운) */}
+                      {/* ⏱️ 실시간 재실 & 등원 경과 시간 패널 */}
                       <div className="bg-gradient-to-br from-indigo-50/90 via-slate-50 to-blue-50/60 border-2 border-indigo-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
                         <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-indigo-100">
                           <div className="flex items-center gap-2.5">
@@ -2200,14 +2148,16 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                         </span>
 
                                         {/* 시간수정 버튼 */}
-                                        <button
-                                          type="button"
-                                          onClick={() => handleEditCheckInTime(st)}
-                                          className="text-[10px] text-indigo-600 hover:text-indigo-800 hover:underline font-bold whitespace-nowrap px-1 py-0.5"
-                                          title="등원(출석) 시간 수정"
-                                        >
-                                          ✏️수정
-                                        </button>
+                                        {canManageStudentId(st.studentId) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleEditCheckInTime(st)}
+                                            className="text-[10px] text-indigo-600 hover:text-indigo-800 hover:underline font-bold whitespace-nowrap px-1 py-0.5"
+                                            title="등원(출석) 시간 수정"
+                                          >
+                                            ✏️수정
+                                          </button>
+                                        )}
 
                                         {st.totalPauseMins > 0 && !st.isPaused && (
                                           <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-1 py-0.2 rounded font-bold whitespace-nowrap">
@@ -2217,48 +2167,54 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                       </div>
 
                                       {/* Right: 액션 버튼들 */}
-                                      <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
-                                        {st.isPaused ? (
+                                      {canManageStudentId(st.studentId) ? (
+                                        <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
+                                          {st.isPaused ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleResumeStudent(st)}
+                                              className="text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-black px-2.5 py-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center gap-0.5 animate-pulse"
+                                              title="복귀 처리"
+                                            >
+                                              <span>▶️</span>
+                                              <span>복귀</span>
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() => handlePauseStudent(st)}
+                                              className="text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-1 rounded-lg transition active:scale-95 whitespace-nowrap flex items-center gap-0.5"
+                                              title="외출 처리"
+                                            >
+                                              <span>⏸️</span>
+                                              <span>외출</span>
+                                            </button>
+                                          )}
+
                                           <button
                                             type="button"
-                                            onClick={() => handleResumeStudent(st)}
-                                            className="text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-black px-2.5 py-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center gap-0.5 animate-pulse"
-                                            title="복귀 처리"
+                                            onClick={() => handleDepartStudent(st)}
+                                            className="text-[11px] bg-indigo-600 hover:bg-indigo-700 text-white font-black px-2.5 py-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center gap-0.5"
+                                            title="퇴실 처리"
                                           >
-                                            <span>▶️</span>
-                                            <span>복귀</span>
+                                            <span>🚪</span>
+                                            <span>퇴실</span>
                                           </button>
-                                        ) : (
+
                                           <button
                                             type="button"
-                                            onClick={() => handlePauseStudent(st)}
-                                            className="text-[11px] bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-black px-2 py-1 rounded-lg transition active:scale-95 whitespace-nowrap flex items-center gap-0.5"
-                                            title="외출 처리"
+                                            onClick={() => handleCancelAttendanceForStudent(st)}
+                                            className="text-xs text-slate-300 hover:text-rose-600 font-bold px-1.5 py-1 rounded transition whitespace-nowrap"
+                                            title="출석 취소 (예약 상태로 복구)"
                                           >
-                                            <span>⏸️</span>
-                                            <span>외출</span>
+                                            ✕
                                           </button>
-                                        )}
-
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDepartStudent(st)}
-                                          className="text-[11px] bg-indigo-600 hover:bg-indigo-700 text-white font-black px-2.5 py-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center gap-0.5"
-                                          title="퇴실 처리"
-                                        >
-                                          <span>🚪</span>
-                                          <span>퇴실</span>
-                                        </button>
-
-                                        <button
-                                          type="button"
-                                          onClick={() => handleCancelAttendanceForStudent(st)}
-                                          className="text-xs text-slate-300 hover:text-rose-600 font-bold px-1.5 py-1 rounded transition whitespace-nowrap"
-                                          title="출석 취소 (예약 상태로 복구)"
-                                        >
-                                          ✕
-                                        </button>
-                                      </div>
+                                        </div>
+                                      ) : (
+                                        <span className="text-[10.5px] text-slate-400 font-bold shrink-0 self-end sm:self-auto">
+                                          타 담당 학생
+                                        </span>
+                                      )}
                                     </div>
                                   );
                                 })}
@@ -2300,61 +2256,69 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                           <span className="font-mono font-black text-indigo-950 whitespace-nowrap tracking-tight">
                                             🕒 {st.checkInStr} 등원
                                           </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleEditCheckInTime(st)}
-                                            className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold whitespace-nowrap px-0.5"
-                                            title="등원(출석) 시간 수정"
-                                          >
-                                            ✏️
-                                          </button>
+                                          {canManageStudentId(st.studentId) && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleEditCheckInTime(st)}
+                                              className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold whitespace-nowrap px-0.5"
+                                              title="등원(출석) 시간 수정"
+                                            >
+                                              ✏️
+                                            </button>
+                                          )}
                                         </div>
                                       </div>
 
                                       {/* 하단: 액션 버튼 2단 */}
-                                      <div className="space-y-1 pt-1 border-t border-slate-100">
-                                        <div className="grid grid-cols-2 gap-1">
-                                          {st.isPaused ? (
+                                      {canManageStudentId(st.studentId) ? (
+                                        <div className="space-y-1 pt-1 border-t border-slate-100">
+                                          <div className="grid grid-cols-2 gap-1">
+                                            {st.isPaused ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleResumeStudent(st)}
+                                                className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-black py-1 px-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center justify-center gap-0.5 animate-pulse"
+                                                title="복귀"
+                                              >
+                                                ▶️ 복귀
+                                              </button>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() => handlePauseStudent(st)}
+                                                className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-black py-1 px-1 rounded-lg transition active:scale-95 whitespace-nowrap flex items-center justify-center gap-0.5"
+                                                title="외출"
+                                              >
+                                                ⏸️ 외출
+                                              </button>
+                                            )}
+
                                             <button
                                               type="button"
-                                              onClick={() => handleResumeStudent(st)}
-                                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-black py-1 px-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center justify-center gap-0.5 animate-pulse"
-                                              title="복귀"
+                                              onClick={() => handleDepartStudent(st)}
+                                              className="bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-black py-1 px-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center justify-center gap-0.5"
+                                              title="퇴실"
                                             >
-                                              ▶️ 복귀
+                                              🚪 퇴실
                                             </button>
-                                          ) : (
+                                          </div>
+
+                                          <div className="flex justify-end">
                                             <button
                                               type="button"
-                                              onClick={() => handlePauseStudent(st)}
-                                              className="bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-black py-1 px-1 rounded-lg transition active:scale-95 whitespace-nowrap flex items-center justify-center gap-0.5"
-                                              title="외출"
+                                              onClick={() => handleCancelAttendanceForStudent(st)}
+                                              className="text-[9.5px] text-slate-400 hover:text-rose-600 font-bold transition whitespace-nowrap"
+                                              title="출석 취소"
                                             >
-                                              ⏸️ 외출
+                                              ✕ 취소
                                             </button>
-                                          )}
-
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDepartStudent(st)}
-                                            className="bg-indigo-600 hover:bg-indigo-700 text-white text-[10.5px] font-black py-1 px-1 rounded-lg shadow-2xs transition active:scale-95 whitespace-nowrap flex items-center justify-center gap-0.5"
-                                            title="퇴실"
-                                          >
-                                            🚪 퇴실
-                                          </button>
+                                          </div>
                                         </div>
-
-                                        <div className="flex justify-end">
-                                          <button
-                                            type="button"
-                                            onClick={() => handleCancelAttendanceForStudent(st)}
-                                            className="text-[9.5px] text-slate-400 hover:text-rose-600 font-bold transition whitespace-nowrap"
-                                            title="출석 취소"
-                                          >
-                                            ✕ 취소
-                                          </button>
+                                      ) : (
+                                        <div className="pt-1 border-t border-slate-100 text-[10px] text-slate-400 font-bold text-right">
+                                          타 담당 학생
                                         </div>
-                                      </div>
+                                      )}
                                     </div>
                                   );
                                 })}
@@ -2400,14 +2364,16 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                           </div>
                                         </div>
 
-                                        <button
-                                          type="button"
-                                          onClick={() => handleReenterStudent(st)}
-                                          className="text-[10.5px] bg-white hover:bg-slate-100 text-slate-700 font-extrabold px-2.5 py-1 rounded-lg border border-slate-200 transition shrink-0 whitespace-nowrap active:scale-95"
-                                          title="퇴실 취소하고 다시 재실 상태로 복구"
-                                        >
-                                          ↩️ 재입실
-                                        </button>
+                                        {canManageStudentId(st.studentId) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleReenterStudent(st)}
+                                            className="text-[10.5px] bg-white hover:bg-slate-100 text-slate-700 font-extrabold px-2.5 py-1 rounded-lg border border-slate-200 transition shrink-0 whitespace-nowrap active:scale-95"
+                                            title="퇴실 취소하고 다시 재실 상태로 복구"
+                                          >
+                                            ↩️ 재입실
+                                          </button>
+                                        )}
                                       </div>
                                     ))}
                                   </div>
@@ -2432,18 +2398,13 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                             const isTodaySchedule = currentSchedule.date === todayStr;
                             const isCurrentSlot = isTodaySchedule && curMins >= interval.startMins && curMins < interval.endMins;
 
-                            // 📊 이번 구간 등원(시작) 및 귀가(종료) 인원 카운트
-                            const startingBookings = (interval.bookings || []).filter((b) => {
-                              const bStart = timeToMinutes(b.start_time);
-                              return bStart >= interval.startMins && bStart < interval.endMins;
-                            });
-                            const endingBookings = (interval.bookings || []).filter((b) => {
-                              const bEnd = timeToMinutes(b.end_time);
-                              return bEnd > interval.startMins && bEnd <= interval.endMins;
-                            });
+                            // 👤 전체 학생 vs 내 담당 학생만 필터 적용
+                            const scopedBookings = (interval.bookings || []).filter(
+                              (b) => studentScopeFilter !== 'MINE' || myStudentIdSet.has(String(b.student_id))
+                            );
 
                             // 🎯 학생 카드 정렬: 이번 타임 등원(시작) 학생 우선 -> 재실 학습 중 학생 -> 귀가(종료) 학생 순
-                            const sortedBookings = [...(interval.bookings || [])].sort((a, b) => {
+                            const sortedBookings = [...scopedBookings].sort((a, b) => {
                               const aStart = timeToMinutes(a.start_time);
                               const aEnd = timeToMinutes(a.end_time);
                               const bStart = timeToMinutes(b.start_time);
@@ -2465,7 +2426,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                 className={`p-3 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
                                   isCurrentSlot
                                     ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-500 shadow-md'
-                                    : interval.count > 0
+                                    : sortedBookings.length > 0
                                     ? 'bg-indigo-50/30 border-indigo-200/80'
                                     : 'bg-slate-50/50 border-slate-200/60'
                                 }`}
@@ -2491,23 +2452,24 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
 
                                   <span
                                     className={`text-[11px] font-extrabold px-2 py-0.5 rounded-md ${
-                                      interval.count > 0
+                                      sortedBookings.length > 0
                                         ? 'bg-indigo-100 text-indigo-800'
                                         : 'bg-slate-100 text-slate-400'
                                     }`}
                                   >
-                                    등원 예정: {interval.count}명
+                                    {studentScopeFilter === 'MINE' ? '내 담당 등원' : '등원 예정'}: {sortedBookings.length}명
                                   </span>
                                 </div>
 
                                 {/* 해당 30분 구간 도착 학생들 칩 */}
                                 <div className="flex items-center gap-1.5 flex-wrap flex-1 justify-start sm:justify-end">
-                                  {interval.bookings?.length === 0 ? (
+                                  {sortedBookings.length === 0 ? (
                                     <span className="text-xs text-slate-400 font-medium italic">
                                       비어 있음
                                     </span>
                                   ) : (
                                     sortedBookings.map((b) => {
+                                      const canEdit = canManageBooking(b);
                                       let cardStyle = 'bg-white text-slate-800 border-slate-200';
                                       if (b.departed_at) {
                                         cardStyle = 'bg-slate-100 text-slate-500 border-slate-300 opacity-75';
@@ -2520,9 +2482,21 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                       return (
                                         <div
                                           key={b.id}
-                                          onClick={() => handleToggleAttendance(b)}
-                                          title={b.status === 'ATTENDED' ? '카드 클릭 시 출석 취소' : '카드 클릭 시 출석 완료 체크'}
-                                          className={`text-xs px-2.5 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 shadow-2xs transition cursor-pointer select-none hover:ring-2 hover:ring-emerald-400/50 active:scale-[0.98] ${cardStyle}`}
+                                          onClick={() => {
+                                            if (canEdit) handleToggleAttendance(b);
+                                          }}
+                                          title={
+                                            !canEdit
+                                              ? '타 담당 선생님 학생 (조회 전용)'
+                                              : b.status === 'ATTENDED'
+                                              ? '카드 클릭 시 출석 취소'
+                                              : '카드 클릭 시 출석 완료 체크'
+                                          }
+                                          className={`text-xs px-2.5 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 shadow-2xs transition select-none ${
+                                            canEdit
+                                              ? 'cursor-pointer hover:ring-2 hover:ring-emerald-400/50 active:scale-[0.98]'
+                                              : 'cursor-default opacity-85'
+                                          } ${cardStyle}`}
                                         >
                                           <span className="bg-emerald-600 text-white text-[9px] px-1.5 py-0.2 rounded font-black shrink-0">
                                             🟢 {b.start_time}
@@ -2571,18 +2545,20 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                             {b.status === 'ATTENDED' ? '✓ 출석' : '출석'}
                                           </span>
 
-                                          {/* 예약 취소 버튼 (출석 토글과 이벤트 분리) */}
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleDeleteBooking(b.id, b.users?.name);
-                                            }}
-                                            className="text-slate-400 hover:text-rose-600 text-xs px-1 font-bold cursor-pointer"
-                                            title="예약 취소"
-                                          >
-                                            ✕
-                                          </button>
+                                          {/* 예약 취소 버튼 (본인 담당 학생 또는 원장/관리자만 표시) */}
+                                          {canEdit && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleDeleteBooking(b.id, b.users?.name);
+                                              }}
+                                              className="text-slate-400 hover:text-rose-600 text-xs px-1 font-bold cursor-pointer"
+                                              title="예약 취소"
+                                            >
+                                              ✕
+                                            </button>
+                                          )}
                                         </div>
                                       );
                                     })
@@ -2609,16 +2585,26 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100 font-semibold text-slate-800">
-                                {currentSchedule.bookings?.filter((b) => b.status !== 'CANCELLED').length === 0 ? (
-                                  <tr>
-                                    <td colSpan={5} className="p-8 text-center text-slate-400 font-bold">
-                                      아직 신청한 학생이 없습니다.
-                                    </td>
-                                  </tr>
-                                ) : (
-                                  currentSchedule.bookings
-                                    ?.filter((b) => b.status !== 'CANCELLED')
-                                    .map((b) => (
+                                {(() => {
+                                  const listRows = (currentSchedule.bookings || []).filter(
+                                    (b) =>
+                                      b.status !== 'CANCELLED' &&
+                                      (studentScopeFilter !== 'MINE' || myStudentIdSet.has(String(b.student_id)))
+                                  );
+                                  if (listRows.length === 0) {
+                                    return (
+                                      <tr>
+                                        <td colSpan={5} className="p-8 text-center text-slate-400 font-bold">
+                                          {studentScopeFilter === 'MINE'
+                                            ? '오늘 예약된 내 담당 학생이 없습니다.'
+                                            : '아직 신청한 학생이 없습니다.'}
+                                        </td>
+                                      </tr>
+                                    );
+                                  }
+                                  return listRows.map((b) => {
+                                    const canEdit = canManageBooking(b);
+                                    return (
                                       <tr key={b.id} className="hover:bg-slate-50 transition">
                                         <td className="p-3 font-extrabold text-slate-900">
                                           👤 {b.users?.name || '학생'}
@@ -2678,33 +2664,42 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                           </span>
                                         </td>
                                         <td className="p-3 text-right space-x-1">
-                                          <button
-                                            onClick={() => handleToggleAttendance(b)}
-                                            className={`px-2 py-1 font-black rounded-lg transition ${
-                                              b.status === 'ATTENDED'
-                                                ? 'bg-emerald-600 text-white shadow-2xs'
-                                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
-                                            }`}
-                                            title={b.status === 'ATTENDED' ? '출석 취소 (카운트다운 해제)' : '출석 완료 체크 & 카운트다운 시작'}
-                                          >
-                                            {b.status === 'ATTENDED' ? '✓ 출석완료' : '출석'}
-                                          </button>
-                                          <button
-                                            onClick={() => handleUpdateBookingStatus(b.id, 'ABSENT')}
-                                            className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-black rounded-lg transition"
-                                          >
-                                            결석
-                                          </button>
-                                          <button
-                                            onClick={() => handleDeleteBooking(b.id, b.users?.name)}
-                                            className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-black rounded-lg transition"
-                                          >
-                                            취소
-                                          </button>
+                                          {canEdit ? (
+                                            <>
+                                              <button
+                                                onClick={() => handleToggleAttendance(b)}
+                                                className={`px-2 py-1 font-black rounded-lg transition ${
+                                                  b.status === 'ATTENDED'
+                                                    ? 'bg-emerald-600 text-white shadow-2xs'
+                                                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                                                }`}
+                                                title={b.status === 'ATTENDED' ? '출석 취소 (카운트다운 해제)' : '출석 완료 체크 & 카운트다운 시작'}
+                                              >
+                                                {b.status === 'ATTENDED' ? '✓ 출석완료' : '출석'}
+                                              </button>
+                                              <button
+                                                onClick={() => handleUpdateBookingStatus(b.id, 'ABSENT')}
+                                                className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-black rounded-lg transition"
+                                              >
+                                                결석
+                                              </button>
+                                              <button
+                                                onClick={() => handleDeleteBooking(b.id, b.users?.name)}
+                                                className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-black rounded-lg transition"
+                                              >
+                                                취소
+                                              </button>
+                                            </>
+                                          ) : (
+                                            <span className="text-[11px] text-slate-400 font-bold">
+                                              타 담당 학생
+                                            </span>
+                                          )}
                                         </td>
                                       </tr>
-                                    ))
-                                )}
+                                    );
+                                  });
+                                })()}
                               </tbody>
                             </table>
                           </div>

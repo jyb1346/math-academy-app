@@ -371,9 +371,29 @@ export async function GET(req) {
       };
     });
 
-    const pendingRegularRequests = Object.values(sharedScoreStore.clinicRegularRequests || {}).filter(
+    let pendingRegularRequests = Object.values(sharedScoreStore.clinicRegularRequests || {}).filter(
       (r) => r && r.status === 'PENDING'
     );
+
+    // 🔄 고정 시간 변경 요청: 일반 강사는 본인 담당 학생 요청만 표시
+    if (pendingRegularRequests.length > 0 && user.role === 'TEACHER') {
+      const [{ data: directSt }, { data: myCls }] = await Promise.all([
+        db.from('users').select('id').eq('role', 'STUDENT').eq('teacher_id', user.id),
+        db.from('classes').select('id').eq('teacher_id', user.id),
+      ]);
+      const allowedSet = new Set((directSt || []).map((s) => String(s.id)));
+      const myClsIds = (myCls || []).map((c) => c.id);
+      if (myClsIds.length > 0) {
+        const { data: csRows } = await db
+          .from('class_students')
+          .select('student_id')
+          .in('class_id', myClsIds);
+        (csRows || []).forEach((r) => allowedSet.add(String(r.student_id)));
+      }
+      pendingRegularRequests = pendingRegularRequests.filter((r) =>
+        allowedSet.has(String(r.studentId))
+      );
+    }
 
     return NextResponse.json({
       schedules: enrichedSchedules,

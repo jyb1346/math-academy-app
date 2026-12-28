@@ -13,16 +13,16 @@ export async function PATCH(req, { params }) {
     const body = await req.json();
     const db = getSupabaseAdmin(req);
 
-    // 일반 강사(TEACHER)는 본인이 개설한 클리닉 일정만 수정/마감 가능
+    // 일반 강사(TEACHER)는 본인이 직접 개설한 개인 일정만 수정/마감 가능 (학원 전체 공용 일정은 원장 전용)
     if (user.role === 'TEACHER') {
       const { data: ownerRow } = await db
         .from('clinic_schedules')
         .select('teacher_id')
         .eq('id', id)
         .maybeSingle();
-      if (ownerRow?.teacher_id && String(ownerRow.teacher_id) !== String(user.id)) {
+      if (!ownerRow?.teacher_id || String(ownerRow.teacher_id) !== String(user.id)) {
         return NextResponse.json(
-          { error: '본인이 개설한 클리닉 일정만 수정할 수 있습니다.' },
+          { error: '학원 전체 공용 클리닉은 원장님만 마감/수정할 수 있습니다.' },
           { status: 403 }
         );
       }
@@ -86,16 +86,16 @@ export async function DELETE(req, { params }) {
     const { id } = await params;
     const db = getSupabaseAdmin(req);
 
-    // 일반 강사(TEACHER)는 본인이 개설한 클리닉 일정만 삭제 가능
+    // 일반 강사(TEACHER)는 본인이 직접 개설한 개인 일정만 삭제 가능 (학원 전체 공용 일정은 원장 전용)
     if (user.role === 'TEACHER') {
       const { data: ownerRow } = await db
         .from('clinic_schedules')
         .select('teacher_id')
         .eq('id', id)
         .maybeSingle();
-      if (ownerRow?.teacher_id && String(ownerRow.teacher_id) !== String(user.id)) {
+      if (!ownerRow?.teacher_id || String(ownerRow.teacher_id) !== String(user.id)) {
         return NextResponse.json(
-          { error: '본인이 개설한 클리닉 일정만 삭제할 수 있습니다.' },
+          { error: '학원 전체 공용 클리닉은 원장님만 삭제할 수 있습니다.' },
           { status: 403 }
         );
       }

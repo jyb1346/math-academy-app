@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, saveScoreStore } from '@/lib/scoreStore';
+import { isStudentInTeacherScope } from '@/lib/teacherScope';
 import {
   getNowKSTDateAndTime,
   parseBookingMeta,
@@ -53,6 +54,16 @@ export async function PATCH(req, { params }) {
             { error: '본인이 개설한 클리닉 예약만 수정할 수 있습니다.' },
             { status: 403 }
           );
+        }
+        // 공용(ALL) 클리닉에서는 본인 담당 학생 예약만 수정/취소 가능
+        if (!sched?.teacher_id) {
+          const inScope = await isStudentInTeacherScope(db, user.id, booking.student_id);
+          if (!inScope) {
+            return NextResponse.json(
+              { error: '공용 클리닉에서는 본인 담당 학생의 예약만 수정할 수 있습니다.' },
+              { status: 403 }
+            );
+          }
         }
       }
     }
@@ -306,6 +317,15 @@ export async function DELETE(req, { params }) {
           { error: '본인이 개설한 클리닉 예약만 삭제할 수 있습니다.' },
           { status: 403 }
         );
+      }
+      if (!sched?.teacher_id) {
+        const inScope = await isStudentInTeacherScope(db, user.id, booking.student_id);
+        if (!inScope) {
+          return NextResponse.json(
+            { error: '공용 클리닉에서는 본인 담당 학생의 예약만 취소할 수 있습니다.' },
+            { status: 403 }
+          );
+        }
       }
     }
 

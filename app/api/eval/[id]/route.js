@@ -99,6 +99,13 @@ export async function PATCH(req, { params }) {
   if (body.lateness_minutes !== undefined) {
     updatePayload.lateness_minutes = parseInt(body.lateness_minutes, 10) || 0;
   }
+  if (typeof body.eval_date === 'string') {
+    const trimmedDate = body.eval_date.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)) {
+      return NextResponse.json({ error: '날짜 형식이 올바르지 않습니다. (YYYY-MM-DD)' }, { status: 400 });
+    }
+    updatePayload.eval_date = trimmedDate;
+  }
 
   if (Object.keys(updatePayload).length === 0) {
     return NextResponse.json({ error: '수정할 데이터가 없습니다.' }, { status: 400 });
@@ -109,7 +116,15 @@ export async function PATCH(req, { params }) {
     .update(updatePayload)
     .eq('id', id);
 
-  if (updateError) return NextResponse.json({ error: updateError.message }, { status: 500 });
+  if (updateError) {
+    if (updateError.code === '23505') {
+      return NextResponse.json(
+        { error: '해당 학생의 변경 대상 날짜에 이미 작성된 피드백이 존재합니다.' },
+        { status: 409 }
+      );
+    }
+    return NextResponse.json({ error: updateError.message }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }
 

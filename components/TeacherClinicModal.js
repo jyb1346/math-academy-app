@@ -1551,26 +1551,33 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
 
                   {currentSchedule && (
                     <div className="bg-slate-50/80 rounded-3xl p-4 sm:p-5 border border-slate-200 space-y-4">
-                      {/* 🕒 시간당 재실 인원 요약 바 */}
+                      {/* 🕒 시간대별 등원 예정 + 현재 실제 재실 인원 요약 바 */}
                       {Array.isArray(currentSchedule.hourlyOccupancy) &&
                         currentSchedule.hourlyOccupancy.length > 0 && (
                           <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black px-2.5 py-1 rounded-xl bg-emerald-600 text-white shrink-0">
+                              🟢 현재 실제 재실:{' '}
+                              {(currentSchedule.bookings || []).filter(
+                                (b) => b.status === 'ATTENDED' && !b.departed_at
+                              ).length}
+                              명
+                            </span>
                             <span className="text-xs font-black text-indigo-900 shrink-0">
-                              🕒 시간당 재실 인원:
+                              🕒 시간대별 등원 예정:
                             </span>
                             <div className="flex flex-wrap gap-1.5">
                               {currentSchedule.hourlyOccupancy.map((h) => (
                                 <span
                                   key={h.hour}
                                   className={`text-xs font-black px-2.5 py-1 rounded-xl border tabular-nums ${
-                                    h.peakCount >= 6
+                                    h.arrivals >= 6
                                       ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                      : h.peakCount > 0
+                                      : h.arrivals > 0
                                       ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                                       : 'bg-slate-50 text-slate-400 border-slate-200'
                                   }`}
                                 >
-                                  {h.hourLabel} {h.peakCount}명
+                                  {h.hourLabel} {h.arrivals}명
                                 </span>
                               ))}
                             </div>
@@ -2323,25 +2330,11 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                         : 'bg-slate-100 text-slate-400'
                                     }`}
                                   >
-                                    재실: {interval.count}명
+                                    등원 예정: {interval.count}명
                                   </span>
-
-                                  {/* 요약 흐름 뱃지 (+등원 / -귀가) */}
-                                  {startingBookings.length > 0 && (
-                                    <span className="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded font-black flex items-center gap-0.5">
-                                      <span>🟢</span>
-                                      <span>+{startingBookings.length} 등원</span>
-                                    </span>
-                                  )}
-                                  {endingBookings.length > 0 && (
-                                    <span className="text-[10px] bg-rose-100 text-rose-800 border border-rose-200 px-1.5 py-0.5 rounded font-black flex items-center gap-0.5">
-                                      <span>🔴</span>
-                                      <span>-{endingBookings.length} 귀가</span>
-                                    </span>
-                                  )}
                                 </div>
 
-                                {/* 해당 30분 구간에 머무는 학생들 칩 */}
+                                {/* 해당 30분 구간 도착 학생들 칩 */}
                                 <div className="flex items-center gap-1.5 flex-wrap flex-1 justify-start sm:justify-end">
                                   {interval.bookings?.length === 0 ? (
                                     <span className="text-xs text-slate-400 font-medium italic">
@@ -2349,52 +2342,25 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                     </span>
                                   ) : (
                                     sortedBookings.map((b) => {
-                                      const bStart = timeToMinutes(b.start_time);
-                                      const bEnd = timeToMinutes(b.end_time);
-                                      const isStarting = bStart >= interval.startMins && bStart < interval.endMins;
-                                      const isEnding = bEnd > interval.startMins && bEnd <= interval.endMins;
-
                                       let cardStyle = 'bg-white text-slate-800 border-slate-200';
-                                      if (b.status === 'ATTENDED') {
-                                        // 🟢 출석 완료 학생만 초록색 배경/테두리로 명확히 구분
+                                      if (b.departed_at) {
+                                        cardStyle = 'bg-slate-100 text-slate-500 border-slate-300 opacity-75';
+                                      } else if (b.status === 'ATTENDED') {
                                         cardStyle = 'bg-emerald-50/80 text-emerald-950 border-emerald-300 ring-1 ring-emerald-400/30';
                                       } else if (b.status === 'ABSENT') {
                                         cardStyle = 'bg-slate-100 text-slate-400 border-slate-300 opacity-60';
-                                      } else if (isEnding) {
-                                        // 미출석 상태에서 귀가 시간대인 경우 은은한 로즈 테두리
-                                        cardStyle = 'bg-white text-slate-800 border-rose-200';
-                                      } else {
-                                        // 등원 시작 및 일반 재실 학생은 깨끗한 흰색 바탕 유지 (등원 뱃지로 구분)
-                                        cardStyle = 'bg-white text-slate-800 border-slate-200';
                                       }
 
                                       return (
                                         <div
                                           key={b.id}
                                           onClick={() => handleToggleAttendance(b)}
-                                          title={b.status === 'ATTENDED' ? '카드 클릭 시 출석 취소 (카운트다운 해제)' : '카드 클릭 시 출석 완료 체크 & 실시간 카운트다운 시작'}
+                                          title={b.status === 'ATTENDED' ? '카드 클릭 시 출석 취소' : '카드 클릭 시 출석 완료 체크'}
                                           className={`text-xs px-2.5 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 shadow-2xs transition cursor-pointer select-none hover:ring-2 hover:ring-emerald-400/50 active:scale-[0.98] ${cardStyle}`}
                                         >
-                                          {/* 상태 뱃지 (등원 / 귀가 / 등원·귀가 / 재실) */}
-                                          {isStarting && isEnding ? (
-                                            <span className="bg-amber-500 text-white text-[9px] px-1.5 py-0.2 rounded font-black shrink-0">
-                                              등원·귀가
-                                            </span>
-                                          ) : isStarting ? (
-                                            <span className="bg-emerald-600 text-white text-[9px] px-1.5 py-0.2 rounded font-black shrink-0 flex items-center gap-0.5">
-                                              <span>🟢</span>
-                                              <span>등원</span>
-                                            </span>
-                                          ) : isEnding ? (
-                                            <span className="bg-rose-500 text-white text-[9px] px-1.5 py-0.2 rounded font-black shrink-0 flex items-center gap-0.5">
-                                              <span>🔴</span>
-                                              <span>귀가</span>
-                                            </span>
-                                          ) : (
-                                            <span className="bg-slate-100 text-slate-500 text-[9px] px-1.5 py-0.2 rounded font-medium shrink-0">
-                                              재실
-                                            </span>
-                                          )}
+                                          <span className="bg-emerald-600 text-white text-[9px] px-1.5 py-0.2 rounded font-black shrink-0">
+                                            🟢 {b.start_time}
+                                          </span>
 
                                           <span className="font-extrabold flex items-center gap-0.5">
                                             👤 {b.users?.name || '학생'}

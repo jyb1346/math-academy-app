@@ -227,28 +227,22 @@ export default function AssistantClinicPage() {
     const intervals = generateTimeIntervals(minutesToTime(minStart), minutesToTime(maxEnd), 30);
 
     return intervals.map((slot) => {
+      // 도착 시간 기준 해당 30분 구간에 오는 학생만 1번씩 표시 (귀가 시간은 분량 완료 시 하원 처리)
       const slotBookings = searchedBookings.filter(
-        (b) => b.startM < slot.endMins && b.endM > slot.startMins
+        (b) => b.startM >= slot.startMins && b.startM < slot.endMins
       );
 
-      const starting = slotBookings.filter((b) => b.startM === slot.startMins);
-      const ending = slotBookings.filter((b) => b.endM === slot.endMins);
-
-      // 정렬: 이번 타임 등원 학생 -> 재실 학생 -> 귀가 학생 순 (동일 그룹 내 가나다순)
-      const sorted = [...slotBookings].sort((a, b) => {
-        const aScore = a.startM === slot.startMins ? 0 : a.endM === slot.endMins ? 2 : 1;
-        const bScore = b.startM === slot.startMins ? 0 : b.endM === slot.endMins ? 2 : 1;
-        if (aScore !== bScore) return aScore - bScore;
-        return (a.student?.name || '').localeCompare(b.student?.name || '', 'ko');
-      });
+      const sorted = [...slotBookings].sort((a, b) =>
+        (a.student?.name || '').localeCompare(b.student?.name || '', 'ko')
+      );
 
       const isCurrentSlot = currentKstMins >= slot.startMins && currentKstMins < slot.endMins;
 
       return {
         ...slot,
         bookings: sorted,
-        startingCount: starting.length,
-        endingCount: ending.length,
+        startingCount: sorted.length,
+        endingCount: 0,
         isCurrentSlot,
       };
     });
@@ -512,25 +506,28 @@ export default function AssistantClinicPage() {
           </div>
         ) : (
           <>
-            {/* 0️⃣ 시간당 재실 인원 요약 바 */}
+            {/* 0️⃣ 시간대별 등원 예정 인원 + 현재 실제 재실 인원 요약 바 */}
             {hourlyOccupancy.length > 0 && (
               <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2 shadow-2xs">
+                <span className="text-xs font-black px-2.5 py-1 rounded-xl bg-emerald-600 text-white shrink-0">
+                  🟢 현재 실제 재실: {presentBookings.length}명
+                </span>
                 <span className="text-xs font-black text-indigo-900 shrink-0">
-                  🕒 시간당 재실 인원:
+                  🕒 시간대별 등원 예정:
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {hourlyOccupancy.map((h) => (
                     <span
                       key={h.hour}
                       className={`text-xs font-black px-2.5 py-1 rounded-xl border tabular-nums ${
-                        h.peakCount >= 6
+                        h.arrivals >= 6
                           ? 'bg-rose-50 text-rose-800 border-rose-200'
-                          : h.peakCount > 0
+                          : h.arrivals > 0
                           ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                           : 'bg-slate-50 text-slate-400 border-slate-200'
                       }`}
                     >
-                      {h.hourLabel} <span className="ml-0.5">{h.peakCount}명</span>
+                      {h.hourLabel} <span className="ml-0.5">{h.arrivals}명</span>
                     </span>
                   ))}
                 </div>
@@ -688,20 +685,8 @@ export default function AssistantClinicPage() {
                       </span>
 
                       <span className="text-[11px] font-black px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100 tabular-nums">
-                        재실: {slot.bookings.length}명
+                        등원 예정: {slot.bookings.length}명
                       </span>
-
-                      {slot.startingCount > 0 && (
-                        <span className="text-[11px] font-black px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
-                          🟢 +{slot.startingCount} 등원
-                        </span>
-                      )}
-
-                      {slot.endingCount > 0 && (
-                        <span className="text-[11px] font-black px-2 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
-                          🔴 -{slot.endingCount} 귀가
-                        </span>
-                      )}
                     </div>
 
                     {/* 우측: 해당 시간대 학생 알약 카드들 */}
@@ -735,24 +720,10 @@ export default function AssistantClinicPage() {
                               title="클릭하여 출석 체크 / 우측 상세 버튼으로 전화·숙제·메모 확인"
                               className={`text-xs px-2.5 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 shadow-2xs transition cursor-pointer select-none hover:ring-2 hover:ring-emerald-400/50 active:scale-[0.98] ${cardStyle}`}
                             >
-                              {/* 등원 / 귀가 / 재실 뱃지 */}
-                              {isStarting && isEnding ? (
-                                <span className="bg-amber-500 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
-                                  등원·귀가
-                                </span>
-                              ) : isStarting ? (
-                                <span className="bg-emerald-600 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
-                                  🟢 등원
-                                </span>
-                              ) : isEnding ? (
-                                <span className="bg-rose-500 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
-                                  🔴 귀가
-                                </span>
-                              ) : (
-                                <span className="bg-slate-100 text-slate-500 text-[9.5px] px-1.5 py-0.5 rounded font-bold shrink-0">
-                                  재실
-                                </span>
-                              )}
+                              {/* 상태 뱃지 (임의 귀가시간 없음 — 분량 완료 후 하원) */}
+                              <span className="bg-emerald-600 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
+                                🟢 {b.start_time}
+                              </span>
 
                               <span className="font-extrabold text-slate-900">
                                 👤 {b.student?.name || '학생'}

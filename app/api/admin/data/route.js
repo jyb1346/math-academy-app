@@ -22,6 +22,8 @@ export async function GET(req) {
   if (firstError) return NextResponse.json({ error: firstError.message }, { status: 500 });
 
   await purgeExpiredDeletedStudents(db, scoreStore);
+  // 폐지된 띠부씰 장터 스토리지 파일 자동 정리 (멱등)
+  db.storage.from('attachments').remove(['system_store/sticker_trades_v1.json']).catch(() => {});
 
   const staffRoles = scoreStore?.staffRoles || {};
   const teachers = (teachersRes.data || [])

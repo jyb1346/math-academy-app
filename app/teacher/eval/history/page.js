@@ -426,6 +426,92 @@ export default function EvalHistoryPage() {
     }
   };
 
+  // 📅 개별 피드백 수업일 변경
+  const handleChangeSingleDate = async (item) => {
+    const nextDate = prompt(
+      `[${item.users?.name || '학생'}] 학생의 수업일을 어떤 날짜로 변경할까요?\n(형식: YYYY-MM-DD, 예: 2026-12-28)`,
+      item.eval_date || ''
+    );
+    if (!nextDate) return;
+    const trimmed = nextDate.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return alert('날짜 형식이 올바르지 않습니다. 예: 2026-12-28');
+    }
+    if (trimmed === item.eval_date) return;
+
+    try {
+      const res = await fetch(`/api/eval/${item.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eval_date: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '날짜 변경 실패');
+
+      alert(`✅ 수업일이 ${trimmed}로 변경되었습니다.`);
+      await fetchData(user);
+    } catch (err) {
+      alert(`날짜 변경 실패: ${err.message}`);
+    }
+  };
+
+  // 📅 현재 조회된 피드백 수업일 일괄 변경
+  const handleBatchChangeDate = async (targetItems) => {
+    if (!targetItems || targetItems.length === 0) return;
+    const sampleDate = selectedDate || targetItems[0]?.eval_date || '';
+    const nextDate = prompt(
+      `현재 화면에 조회된 피드백 ${targetItems.length}건의 수업일을\n어떤 날짜로 일괄 변경할까요?\n(형식: YYYY-MM-DD, 예: 2026-12-28)`,
+      sampleDate
+    );
+    if (!nextDate) return;
+    const trimmed = nextDate.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return alert('날짜 형식이 올바르지 않습니다. 예: 2026-12-28');
+    }
+    if (
+      !confirm(
+        `조회된 피드백 ${targetItems.length}건의 수업일을 모두 [${trimmed}]로 일괄 변경하시겠습니까?`
+      )
+    ) {
+      return;
+    }
+
+    try {
+      let successCount = 0;
+      const failedNames = [];
+      await Promise.all(
+        targetItems.map(async (ev) => {
+          try {
+            const res = await fetch(`/api/eval/${ev.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ eval_date: trimmed }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || '변경 실패');
+            successCount += 1;
+          } catch (e) {
+            failedNames.push(`${ev.users?.name || '학생'}(${e.message})`);
+          }
+        })
+      );
+
+      if (failedNames.length > 0) {
+        alert(
+          `✅ ${successCount}건 변경 완료 / ⚠️ 실패 ${failedNames.length}건:\n${failedNames.join(', ')}`
+        );
+      } else {
+        alert(`🎉 총 ${successCount}건의 수업일이 모두 [${trimmed}]로 변경되었습니다!`);
+      }
+      if (selectedDate) {
+        setSelectedDate(trimmed);
+      }
+      await fetchData(user);
+    } catch (err) {
+      alert(`일괄 날짜 변경 오류: ${err.message}`);
+    }
+  };
+
   const handleDeleteEval = async (id, studentName, evalDate) => {
     if (!confirm(`[${studentName}] 학생의 ${evalDate} 피드백을 삭제하시겠습니까?`)) return;
 
@@ -685,20 +771,34 @@ export default function EvalHistoryPage() {
                 </div>
               </div>
 
-              {unsentCount > 0 && (
-                <button
-                  onClick={() => handleBatchSendUnsent(unsentList)}
-                  disabled={batchSending}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black shadow-md transition flex items-center justify-center gap-1.5 whitespace-nowrap self-stretch sm:self-auto ${
-                    batchSending
-                      ? 'bg-slate-400 text-white cursor-not-allowed'
-                      : 'bg-amber-600 hover:bg-amber-700 text-white active:scale-95'
-                  }`}
-                >
-                  <span className="text-base shrink-0">🚀</span>
-                  <span>{batchSending ? batchSendProgress || '일괄 발송 중...' : `미발송 (${unsentCount}명) 알림톡 일괄 발송`}</span>
-                </button>
-              )}
+              <div className="flex items-center gap-2 flex-wrap self-stretch sm:self-auto">
+                {totalCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleBatchChangeDate(parsedFiltered.map((p) => p.eval))}
+                    className="px-3.5 py-2.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition active:scale-95 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    title="현재 조회된 반·날짜의 피드백 수업일을 한 번에 다른 날짜로 변경합니다."
+                  >
+                    <span>📅</span>
+                    <span>날짜 일괄 변경 ({totalCount}건)</span>
+                  </button>
+                )}
+
+                {unsentCount > 0 && (
+                  <button
+                    onClick={() => handleBatchSendUnsent(unsentList)}
+                    disabled={batchSending}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-black shadow-md transition flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                      batchSending
+                        ? 'bg-slate-400 text-white cursor-not-allowed'
+                        : 'bg-amber-600 hover:bg-amber-700 text-white active:scale-95'
+                    }`}
+                  >
+                    <span className="text-base shrink-0">🚀</span>
+                    <span>{batchSending ? batchSendProgress || '일괄 발송 중...' : `미발송 (${unsentCount}명) 알림톡 일괄 발송`}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -871,9 +971,14 @@ export default function EvalHistoryPage() {
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b pb-3 text-xs">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-extrabold text-base text-slate-800">{item.users?.name} 학생</span>
-                        <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full font-bold border border-blue-200 whitespace-nowrap">
-                          📅 수업일: {item.eval_date}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleChangeSingleDate(item)}
+                          title="클릭하여 이 피드백의 수업일을 변경합니다"
+                          className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-1 rounded-full font-bold border border-blue-200 whitespace-nowrap transition cursor-pointer"
+                        >
+                          📅 수업일: {item.eval_date} ✎
+                        </button>
                         
                         {renderAttendanceBadge(item.attendance_status, item.lateness_minutes)}
 

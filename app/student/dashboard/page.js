@@ -85,7 +85,7 @@ export default function StudentDashboard() {
             const myBookings = target.myBookings || (target.myBooking ? [target.myBooking] : []);
             let bookingLabel = '';
             if (myBookings.length > 0) {
-              bookingLabel = myBookings.map((b) => `${b.start_time}~${b.end_time}`).join(', ');
+              bookingLabel = myBookings.map((b) => `${b.start_time} 도착`).join(', ');
             }
 
             cInfo = {
@@ -292,7 +292,7 @@ export default function StudentDashboard() {
             <div className="flex justify-between items-start">
               {clinicInfo.myBooking ? (
                 <span className="bg-emerald-400 text-slate-950 text-[11px] px-3.5 py-1 rounded-full font-black flex items-center gap-1.5 shadow-md">
-                  <span>⭐ {clinicInfo.activeDate} ({clinicInfo.bookingTimeLabel || `${clinicInfo.myBooking.start_time}~${clinicInfo.myBooking.end_time}`}) 예약 확정</span>
+                  <span>⭐ {clinicInfo.activeDate} ({clinicInfo.bookingTimeLabel || `${clinicInfo.myBooking.start_time} 도착`}) 예약 확정</span>
                 </span>
               ) : (
                 <span className="bg-amber-300 text-slate-950 text-[11px] px-3.5 py-1 rounded-full font-black flex items-center gap-1.5 shadow-xs animate-pulse">
@@ -307,8 +307,8 @@ export default function StudentDashboard() {
               </h3>
               <p className="text-xs text-purple-100 mt-1 leading-relaxed">
                 {clinicInfo.myBooking
-                  ? `신청 완료: ${clinicInfo.activeDate} ${clinicInfo.bookingTimeLabel || `${clinicInfo.myBooking.start_time} ~ ${clinicInfo.myBooking.end_time}`} (터치하여 시간 변경 또는 취소)`
-                  : `${clinicInfo.activeDate} 원하는 시작 시간을 골라 개별 클리닉을 예약하세요.`}
+                  ? `신청 완료: ${clinicInfo.activeDate} ${clinicInfo.bookingTimeLabel || `${clinicInfo.myBooking.start_time} 도착`} (터치하여 고정 확인 및 추가 방문 신청)`
+                  : `${clinicInfo.activeDate} 원하는 요일과 도착 시간을 선택해 클리닉을 신청하세요.`}
               </p>
             </div>
           </div>

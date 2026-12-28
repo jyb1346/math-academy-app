@@ -46,20 +46,19 @@ export default function AssistantClinicPage() {
   const [detailMemoDraft, setDetailMemoDraft] = useState('');
   const [savingMemo, setSavingMemo] = useState(false);
   const [detailStartTime, setDetailStartTime] = useState('');
-  const [detailEndTime, setDetailEndTime] = useState('');
   const [savingTime, setSavingTime] = useState(false);
   const [detailTestScore, setDetailTestScore] = useState('');
   const [detailTestNote, setDetailTestNote] = useState('');
   const [detailWrongVariantDone, setDetailWrongVariantDone] = useState(false);
   const [savingScore, setSavingScore] = useState(false);
 
-  // 오늘 현장 대리 등록 모달 상태
+  // 오늘 현장 대리 등록 모달 상태 (도착 시간 + 목적)
   const [showAddModal, setShowAddModal] = useState(false);
   const [addScheduleId, setAddScheduleId] = useState('');
   const [addStudentId, setAddStudentId] = useState('');
   const [addStudentSearch, setAddStudentSearch] = useState('');
   const [addStartTime, setAddStartTime] = useState('16:00');
-  const [addEndTime, setAddEndTime] = useState('18:00');
+  const [addPurpose, setAddPurpose] = useState('TEST');
   const [addingBooking, setAddingBooking] = useState(false);
 
   useEffect(() => {
@@ -86,7 +85,6 @@ export default function AssistantClinicPage() {
       if ((data.schedules || []).length > 0) {
         setAddScheduleId((prev) => prev || data.schedules[0].id);
         setAddStartTime((prev) => prev || data.schedules[0].start_time || '16:00');
-        setAddEndTime((prev) => prev || data.schedules[0].end_time || '18:00');
       }
     } catch (err) {
       console.error('Assistant clinic fetch error:', err);
@@ -259,7 +257,6 @@ export default function AssistantClinicPage() {
     setDetailBookingId(booking.id);
     setDetailMemoDraft(booking.assistant_memo || '');
     setDetailStartTime(booking.start_time || '');
-    setDetailEndTime(booking.end_time || '');
     setDetailTestScore(booking.test_score || '');
     setDetailTestNote(booking.test_note || '');
     setDetailWrongVariantDone(Boolean(booking.wrong_variant_done));
@@ -354,32 +351,27 @@ export default function AssistantClinicPage() {
     }
   };
 
-  // 상세 모달: 당일 시간 수정 저장
+  // 상세 모달: 당일 도착 시간 수정 저장
   const handleSaveDetailTime = async () => {
-    if (!detailBooking) return;
-    if (timeToMinutes(detailEndTime) <= timeToMinutes(detailStartTime)) {
-      return alert('종료 시간은 시작 시간보다 늦어야 합니다.');
-    }
+    if (!detailBooking || !detailStartTime) return;
     try {
       setSavingTime(true);
+      const nextEnd = minutesToTime(timeToMinutes(detailStartTime) + 30);
       const ok = await handlePatchBooking(detailBooking.id, {
         startTime: detailStartTime,
-        endTime: detailEndTime,
+        endTime: nextEnd,
       });
-      if (ok) alert('클리닉 시간이 변경되었습니다.');
+      if (ok) alert('클리닉 도착 시간이 변경되었습니다.');
     } finally {
       setSavingTime(false);
     }
   };
 
-  // 오늘 현장 대리 등록
+  // 오늘 현장 대리 등록 (도착 시간 + 방문 목적)
   const handleAddOnSiteBooking = async (e) => {
     e.preventDefault();
-    if (!addScheduleId || !addStudentId) {
-      return alert('일정과 학생을 선택해 주세요.');
-    }
-    if (timeToMinutes(addEndTime) <= timeToMinutes(addStartTime)) {
-      return alert('종료 시간은 시작 시간보다 늦어야 합니다.');
+    if (!addScheduleId || !addStudentId || !addStartTime) {
+      return alert('일정, 학생, 도착 시간을 선택해 주세요.');
     }
     try {
       setAddingBooking(true);
@@ -387,10 +379,11 @@ export default function AssistantClinicPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode: 'ARRIVAL',
           scheduleId: addScheduleId,
           studentId: addStudentId,
           startTime: addStartTime,
-          endTime: addEndTime,
+          purpose: addPurpose,
         }),
       });
       const data = await res.json();
@@ -458,7 +451,7 @@ export default function AssistantClinicPage() {
                   const first = schedules[0];
                   setAddScheduleId(first.id);
                   setAddStartTime(first.start_time || '16:00');
-                  setAddEndTime(first.end_time || '18:00');
+                  setAddPurpose('TEST');
                   setShowAddModal(true);
                 }}
                 className="px-3 py-1.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition cursor-pointer"
@@ -840,7 +833,17 @@ export default function AssistantClinicPage() {
                                 </div>
                               </td>
                               <td className="p-3 font-mono font-bold text-indigo-700 whitespace-nowrap">
-                                {b.start_time} ~ {b.end_time}
+                                <div className="flex items-center gap-1.5">
+                                  <span>{b.start_time} 도착</span>
+                                  {(() => {
+                                    const pInfo = getClinicPurposeInfo(b.purpose || b.subject);
+                                    return (
+                                      <span className={`text-[10px] font-sans px-1.5 py-0.5 rounded border font-black ${pInfo.badgeClass}`}>
+                                        {pInfo.emoji} {pInfo.label}
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
                               </td>
                               <td className="p-3 whitespace-nowrap">
                                 {b.departed_at ? (
@@ -961,7 +964,8 @@ export default function AssistantClinicPage() {
                   ))}
                 </div>
                 <p className="text-xs font-bold text-slate-500 mt-1">
-                  ⏰ {detailBooking.start_time} ~ {detailBooking.end_time} ({formatDurationLabel(detailBooking.durationMins)})
+                  ⏰ {detailBooking.start_time} 도착 ({getClinicPurposeInfo(detailBooking.purpose || detailBooking.subject).emoji}{' '}
+                  {getClinicPurposeInfo(detailBooking.purpose || detailBooking.subject).label})
                   {detailBooking.student?.teacher_name ? ` · 담당 ${detailBooking.student.teacher_name}T` : ''}
                   {detailBooking.attended_at ? ` · 등원 ${formatHHMMFromIso(detailBooking.attended_at)}` : ''}
                   {detailBooking.departed_at ? ` · 하원 ${formatHHMMFromIso(detailBooking.departed_at)}` : ''}
@@ -1183,23 +1187,15 @@ export default function AssistantClinicPage() {
               </div>
             </div>
 
-            {/* 5. 당일 시간 수정 */}
+            {/* 5. 당일 도착 시간 수정 */}
             <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-black text-slate-600">⏰ 당일 시간 수정:</span>
+              <span className="text-xs font-black text-slate-600">⏰ 당일 도착 시간 수정:</span>
               <div className="flex items-center gap-1.5">
                 <input
                   type="time"
                   step="1800"
                   value={detailStartTime}
                   onChange={(e) => setDetailStartTime(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold"
-                />
-                <span className="text-slate-400 font-bold">~</span>
-                <input
-                  type="time"
-                  step="1800"
-                  value={detailEndTime}
-                  onChange={(e) => setDetailEndTime(e.target.value)}
                   className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold"
                 />
                 <button
@@ -1284,37 +1280,33 @@ export default function AssistantClinicPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-extrabold text-slate-600 mb-1">시작 시간</label>
+                <label className="block text-xs font-extrabold text-slate-600 mb-1">도착 시간 (30분 단위)</label>
                 <select
                   value={addStartTime}
                   onChange={(e) => setAddStartTime(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"
                 >
                   {generateTimePoints(
-                    schedules.find((s) => s.id === addScheduleId)?.start_time || '10:00',
+                    schedules.find((s) => s.id === addScheduleId)?.start_time || '14:00',
                     schedules.find((s) => s.id === addScheduleId)?.end_time || '22:00',
                     30
                   ).map((t) => (
                     <option key={t} value={t}>
-                      {t}
+                      {t} 도착
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-extrabold text-slate-600 mb-1">종료 시간</label>
+                <label className="block text-xs font-extrabold text-slate-600 mb-1">방문 목적</label>
                 <select
-                  value={addEndTime}
-                  onChange={(e) => setAddEndTime(e.target.value)}
+                  value={addPurpose}
+                  onChange={(e) => setAddPurpose(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"
                 >
-                  {generateTimePoints(
-                    schedules.find((s) => s.id === addScheduleId)?.start_time || '10:00',
-                    schedules.find((s) => s.id === addScheduleId)?.end_time || '22:00',
-                    30
-                  ).map((t) => (
-                    <option key={t} value={t}>
-                      {t}
+                  {CLINIC_PURPOSE_LIST.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.emoji} {p.label}
                     </option>
                   ))}
                 </select>

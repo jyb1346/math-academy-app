@@ -221,10 +221,19 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       }
       setClientCache(cacheKey, data);
 
-      const myList = fetchedList.filter(
-        (s) => !s.teacher_id || String(s.teacher_id) === String(user?.id) || s.target_type === 'ALL'
+      const { todayStr } = getNowKSTDateAndTime();
+      const sortUpcomingFirst = (list) => {
+        const up = list.filter((s) => (s.date || '') >= todayStr).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        const pa = list.filter((s) => (s.date || '') < todayStr).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        return [...up, ...pa];
+      };
+      const myList = sortUpcomingFirst(
+        fetchedList.filter(
+          (s) => !s.teacher_id || String(s.teacher_id) === String(user?.id) || s.target_type === 'ALL'
+        )
       );
-      const preferredList = scheduleOwnerFilter === 'MINE' && myList.length > 0 ? myList : fetchedList;
+      const preferredList =
+        scheduleOwnerFilter === 'MINE' && myList.length > 0 ? myList : sortUpcomingFirst(fetchedList);
 
       if (preferredList.length > 0) {
         if (!selectedScheduleId || !preferredList.some((s) => s.id === selectedScheduleId)) {
@@ -272,11 +281,22 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
   );
 
   // 현재 필터(내 클리닉만 vs 전체 선생님 클리닉)에 따라 보여줄 일정 목록
+  // 정렬: 오늘 이후 다가오는 일정(가까운 날짜 오름차순: 오늘 -> 내일 -> 모레...) 먼저, 지난 일정은 뒤쪽(최신순)
   const visibleSchedules = useMemo(() => {
-    if (scheduleOwnerFilter === 'ALL') return schedules;
-    return schedules.filter(
-      (s) => !s.teacher_id || String(s.teacher_id) === currentUserId || s.target_type === 'ALL'
-    );
+    const filtered =
+      scheduleOwnerFilter === 'ALL'
+        ? schedules
+        : schedules.filter(
+            (s) => !s.teacher_id || String(s.teacher_id) === currentUserId || s.target_type === 'ALL'
+          );
+    const { todayStr } = getNowKSTDateAndTime();
+    const upcoming = filtered
+      .filter((s) => (s.date || '') >= todayStr)
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const past = filtered
+      .filter((s) => (s.date || '') < todayStr)
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    return [...upcoming, ...past];
   }, [schedules, scheduleOwnerFilter, currentUserId]);
 
   // 현재 선택된 일정
@@ -1653,8 +1673,13 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                           }`}
                         >
                           <span>📅</span>
+                          {s.date === getNowKSTDateAndTime().todayStr && (
+                            <span className="text-[10px] bg-emerald-400 text-slate-950 px-1.5 py-0.2 rounded font-black">
+                              오늘
+                            </span>
+                          )}
                           <span>
-                            {s.date} ({s.title})
+                            {formatDateWithDayKo(s.date)} ({s.title})
                             {scheduleOwnerFilter === 'ALL' && s.teacher_name ? ` · ${s.teacher_name}` : ''}
                           </span>
                           <span className={`text-[10px] px-1.5 py-0.2 rounded-md ${

@@ -10,6 +10,8 @@ import {
   formatPhoneDisplay,
   generateTimePoints,
   generateTimeIntervals,
+  getClinicPurposeInfo,
+  CLINIC_PURPOSE_LIST,
 } from '@/lib/clinicUtils';
 
 function formatHHMMFromIso(iso) {
@@ -28,6 +30,7 @@ export default function AssistantClinicPage() {
   const [today, setToday] = useState('');
   const [todayLabel, setTodayLabel] = useState('');
   const [schedules, setSchedules] = useState([]);
+  const [hourlyOccupancy, setHourlyOccupancy] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [activeStudents, setActiveStudents] = useState([]);
 
@@ -45,6 +48,10 @@ export default function AssistantClinicPage() {
   const [detailStartTime, setDetailStartTime] = useState('');
   const [detailEndTime, setDetailEndTime] = useState('');
   const [savingTime, setSavingTime] = useState(false);
+  const [detailTestScore, setDetailTestScore] = useState('');
+  const [detailTestNote, setDetailTestNote] = useState('');
+  const [detailWrongVariantDone, setDetailWrongVariantDone] = useState(false);
+  const [savingScore, setSavingScore] = useState(false);
 
   // 오늘 현장 대리 등록 모달 상태
   const [showAddModal, setShowAddModal] = useState(false);
@@ -72,6 +79,7 @@ export default function AssistantClinicPage() {
       setToday(data.today || '');
       setTodayLabel(data.todayLabel || '');
       setSchedules(data.schedules || []);
+      setHourlyOccupancy(data.hourlyOccupancy || []);
       setBookings(data.bookings || []);
       setActiveStudents(data.activeStudents || []);
 
@@ -257,6 +265,9 @@ export default function AssistantClinicPage() {
     setDetailMemoDraft(booking.assistant_memo || '');
     setDetailStartTime(booking.start_time || '');
     setDetailEndTime(booking.end_time || '');
+    setDetailTestScore(booking.test_score || '');
+    setDetailTestNote(booking.test_note || '');
+    setDetailWrongVariantDone(Boolean(booking.wrong_variant_done));
   };
 
   // 예약 PATCH 공용 헬퍼
@@ -283,6 +294,13 @@ export default function AssistantClinicPage() {
                 assistant_memo: data.booking?.assistant_memo ?? b.assistant_memo,
                 assistant_memo_by: data.booking?.assistant_memo_by ?? b.assistant_memo_by,
                 assistant_memo_at: data.booking?.assistant_memo_at ?? b.assistant_memo_at,
+                purpose: data.booking?.purpose ?? b.purpose,
+                test_score: data.booking?.test_score ?? b.test_score,
+                test_note: data.booking?.test_note ?? b.test_note,
+                wrong_variant_done:
+                  data.booking?.wrong_variant_done !== undefined
+                    ? data.booking.wrong_variant_done
+                    : b.wrong_variant_done,
               }
             : b
         )
@@ -304,6 +322,26 @@ export default function AssistantClinicPage() {
         attended_at: b.attended_at || new Date().toISOString(),
         departed_at: null,
       });
+    }
+  };
+
+  // 상세 모달: 테스트 점수 & 오답+변형문제 완료 저장 (선생님 과제표 내부 자동 연동)
+  const handleSaveDetailScore = async (overrideWrongDone = null) => {
+    if (!detailBooking) return;
+    const nextWrongDone =
+      overrideWrongDone !== null ? Boolean(overrideWrongDone) : Boolean(detailWrongVariantDone);
+    try {
+      setSavingScore(true);
+      const ok = await handlePatchBooking(detailBooking.id, {
+        test_score: detailTestScore,
+        test_note: detailTestNote,
+        wrong_variant_done: nextWrongDone,
+      });
+      if (ok && overrideWrongDone === null) {
+        alert('✅ 클리닉 테스트 점수가 저장되어 담당 선생님 과제표(내부)에 기록되었습니다.');
+      }
+    } finally {
+      setSavingScore(false);
     }
   };
 
@@ -474,6 +512,31 @@ export default function AssistantClinicPage() {
           </div>
         ) : (
           <>
+            {/* 0️⃣ 시간당 재실 인원 요약 바 */}
+            {hourlyOccupancy.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2 shadow-2xs">
+                <span className="text-xs font-black text-indigo-900 shrink-0">
+                  🕒 시간당 재실 인원:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {hourlyOccupancy.map((h) => (
+                    <span
+                      key={h.hour}
+                      className={`text-xs font-black px-2.5 py-1 rounded-xl border tabular-nums ${
+                        h.peakCount >= 6
+                          ? 'bg-rose-50 text-rose-800 border-rose-200'
+                          : h.peakCount > 0
+                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                          : 'bg-slate-50 text-slate-400 border-slate-200'
+                      }`}
+                    >
+                      {h.hourLabel} <span className="ml-0.5">{h.peakCount}명</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 1️⃣ 상단 1줄 알림 바: 미등원(지각) 학생 (클릭 시 전화/상세 팝업 즉시 오픈) */}
             {lateBookings.length > 0 && (
               <div className="bg-rose-50/90 border border-rose-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
@@ -694,9 +757,39 @@ export default function AssistantClinicPage() {
                               <span className="font-extrabold text-slate-900">
                                 👤 {b.student?.name || '학생'}
                               </span>
+                              {(() => {
+                                const pInfo = getClinicPurposeInfo(b.purpose || b.subject);
+                                return (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 rounded font-black border shrink-0 ${pInfo.badgeClass}`}
+                                  >
+                                    {pInfo.emoji} {pInfo.label}
+                                  </span>
+                                );
+                              })()}
+                              {b.is_main && (
+                                <span className="text-[9.5px] px-1 py-0.5 rounded bg-indigo-50 text-indigo-700 font-black">
+                                  고정
+                                </span>
+                              )}
                               <span className="text-[10.5px] text-slate-400 font-mono font-semibold">
-                                ({b.start_time}~{b.end_time})
+                                ({b.start_time})
                               </span>
+
+                              {/* 테스트 점수 / 오답+변형 완료 미니 표시 */}
+                              {b.test_score && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-black">
+                                  {b.test_score}
+                                </span>
+                              )}
+                              {b.wrong_variant_done && (
+                                <span
+                                  title="틀린문항 + 변형문제 완료"
+                                  className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-black"
+                                >
+                                  오답✓
+                                </span>
+                              )}
 
                               {/* 숙제/메모 미니 표시 */}
                               {hasHw && (
@@ -1009,6 +1102,76 @@ export default function AssistantClinicPage() {
               >
                 ↩️ 초기화
               </button>
+            </div>
+
+            {/* 2-B. 방문 목적 변경 + 📝 클리닉 테스트 점수 & 오답·변형문제 완료 (과제표 내부 연동) */}
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-black text-indigo-950">
+                  📝 클리닉 테스트 점수 & 오답·변형 완료 (과제표 내부 기록)
+                </span>
+                <div className="flex items-center gap-1">
+                  {CLINIC_PURPOSE_LIST.map((p) => {
+                    const active = (detailBooking.purpose || 'TEST') === p.code;
+                    return (
+                      <button
+                        key={p.code}
+                        type="button"
+                        onClick={() => handlePatchBooking(detailBooking.id, { purpose: p.code })}
+                        className={`text-[10.5px] px-2 py-0.5 rounded-lg font-black border cursor-pointer ${
+                          active
+                            ? 'bg-indigo-600 text-white border-indigo-700'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-indigo-50'
+                        }`}
+                      >
+                        {p.emoji} {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={detailTestScore}
+                  onChange={(e) => setDetailTestScore(e.target.value)}
+                  placeholder="점수 입력 (예: 85점 또는 12/15)"
+                  className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-black text-slate-900 focus:border-indigo-500 focus:outline-hidden"
+                />
+                <input
+                  type="text"
+                  value={detailTestNote}
+                  onChange={(e) => setDetailTestNote(e.target.value)}
+                  placeholder="테스트명/단원 메모 (선택)"
+                  className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:border-indigo-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="flex items-center gap-2 text-xs font-black text-indigo-950 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={detailWrongVariantDone}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setDetailWrongVariantDone(next);
+                      handleSaveDetailScore(next);
+                    }}
+                    className="w-4 h-4 accent-emerald-600 rounded"
+                  />
+                  <span>✅ 틀린문항 + 변형문제 풀이 완료</span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={savingScore}
+                  onClick={() => handleSaveDetailScore(null)}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs cursor-pointer"
+                >
+                  {savingScore ? '저장 중...' : '점수 저장 (과제표 반영)'}
+                </button>
+              </div>
             </div>
 
             {/* 3. 미완료 숙제 목록 (읽기 전용) */}

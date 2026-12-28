@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   parseEvaluationRecord,
   isEvalMatchingClass,
@@ -58,6 +58,25 @@ export default function ClassHomeworkInspectionModal({
 
   // 개별 학생별 완료 과제 수동 펼침 상태 Set
   const [expandedCompletedStudentIds, setExpandedCompletedStudentIds] = useState(new Set());
+
+  // 📝 내부 전용: 조교가 기록한 클리닉 테스트 점수 (학부모/학생 비공개)
+  const [clinicTestScores, setClinicTestScores] = useState({});
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    fetch('/api/clinic/scores', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.clinicTestScores) {
+          setClinicTestScores(data.clinicTestScores);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
 
   const toggleExpandCompleted = (studentId) => {
     setExpandedCompletedStudentIds((prev) => {
@@ -711,6 +730,19 @@ export default function ClassHomeworkInspectionModal({
                             </span>
                           )}
                           <span>{row.student.name}</span>
+                          {(() => {
+                            const latestClinic = (clinicTestScores[row.student.id] || [])[0];
+                            if (!latestClinic || (!latestClinic.score && !latestClinic.wrong_variant_done)) return null;
+                            return (
+                              <span
+                                title={`클리닉 테스트 (${latestClinic.date}${latestClinic.note ? ` · ${latestClinic.note}` : ''}${latestClinic.scored_by ? ` · 기록: ${latestClinic.scored_by}` : ''})`}
+                                className="text-[10px] font-black px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 whitespace-nowrap"
+                              >
+                                📝 {latestClinic.date?.slice(5)} {latestClinic.score || '체크'}
+                                {latestClinic.wrong_variant_done ? ' · 오답✓' : ''}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </td>
 
@@ -842,6 +874,23 @@ export default function ClassHomeworkInspectionModal({
                         )}
                         <span className="text-sm font-black text-slate-800">{row.student.name}</span>
                         <span className="text-[11px] text-slate-400 font-medium">({row.student.email})</span>
+                        {(() => {
+                          const latestList = (clinicTestScores[row.student.id] || []).slice(0, 2);
+                          if (latestList.length === 0) return null;
+                          return latestList.map((rec) => {
+                            if (!rec.score && !rec.wrong_variant_done) return null;
+                            return (
+                              <span
+                                key={rec.id}
+                                title={`클리닉 테스트 (${rec.date}${rec.note ? ` · ${rec.note}` : ''}${rec.scored_by ? ` · 기록: ${rec.scored_by}` : ''})`}
+                                className="text-[11px] font-black px-2 py-0.5 rounded-lg bg-purple-50 text-purple-800 border border-purple-200"
+                              >
+                                📝 클리닉 {rec.date?.slice(5)}: {rec.score || '응시'}
+                                {rec.wrong_variant_done ? ' · 오답+변형✓' : ''}
+                              </span>
+                            );
+                          });
+                        })()}
 
                         {/* 🧠 AI 학습 상태 정밀 진단 뱃지 (클릭 시 상세 리포트 토글) */}
                         <button

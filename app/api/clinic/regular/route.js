@@ -184,6 +184,8 @@ export async function POST(req) {
     const { action, studentId: bodyStudentId, weekday, startTime, purpose, reason = '' } = body;
     const db = getSupabaseAdmin(req);
     const store = await loadScoreStore(db);
+    if (!store.clinicRegulars) store.clinicRegulars = {};
+    if (!store.clinicRegularRequests) store.clinicRegularRequests = {};
     const nowIso = new Date().toISOString();
 
     const isStaff = ['TEACHER', 'HEAD_TEACHER', 'ADMIN'].includes(user.role);

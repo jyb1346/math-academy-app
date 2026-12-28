@@ -220,7 +220,8 @@ export async function PATCH(req, { params }) {
           loadScoreStore(db),
         ]);
         const stId = String(booking.student_id);
-        const list = Array.isArray(store.clinicTestScores?.[stId])
+        if (!store.clinicTestScores) store.clinicTestScores = {};
+        const list = Array.isArray(store.clinicTestScores[stId])
           ? [...store.clinicTestScores[stId]]
           : [];
         const recordId = `clinic_${booking.id}`;

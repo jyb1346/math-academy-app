@@ -43,6 +43,8 @@ export default function StudentHomeworkTable({
   const [viewMode, setViewMode] = useState('TABLE');
   // 🔥 학생 카드 뷰에서 완료된 숙제는 숨기고 안 한 숙제만 보기 (기본: 학생 true, 선생님 false)
   const [onlyIncomplete, setOnlyIncomplete] = useState(!isEditable);
+  // 📅 학생 카드 뷰에서 아래 일자별 상세 카드는 기본 접힘 (눌러서 펼치기)
+  const [showDailyCards, setShowDailyCards] = useState(isEditable);
 
   useEffect(() => {
     if (!isEditable && typeof window !== 'undefined' && window.innerWidth < 640) {
@@ -694,10 +696,13 @@ export default function StudentHomeworkTable({
             ) : (
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 text-xs font-black text-emerald-800 flex items-center justify-between gap-2">
                 <span>🎉 최근 부여된 숙제를 모두 완료했습니다!</span>
-                {onlyIncomplete && (
+                {!showDailyCards && (
                   <button
                     type="button"
-                    onClick={() => setOnlyIncomplete(false)}
+                    onClick={() => {
+                      setOnlyIncomplete(false);
+                      setShowDailyCards(true);
+                    }}
                     className="text-[11px] bg-white border border-emerald-300 text-emerald-800 px-2.5 py-1 rounded-lg font-black cursor-pointer shrink-0"
                   >
                     완료 기록 보기
@@ -707,7 +712,19 @@ export default function StudentHomeworkTable({
             )
           )}
 
-          {cardRowsToRender.map((row, idx) => {
+          {/* 📅 학생용: 아래 일자별 수업·진도·숙제 기록 펼치기/접기 버튼 */}
+          {!isEditable && (
+            <button
+              type="button"
+              onClick={() => setShowDailyCards((prev) => !prev)}
+              className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-black text-slate-700 flex items-center justify-between transition cursor-pointer"
+            >
+              <span>📅 일자별 수업 · 진도 · 숙제 상세 보기 ({newestFirstRows.length}회)</span>
+              <span className="text-slate-500">{showDailyCards ? '접기 ▲' : '펼치기 ▼'}</span>
+            </button>
+          )}
+
+          {(isEditable || showDailyCards) && cardRowsToRender.map((row, idx) => {
             const canEditThisRow =
               isEditable &&
               Boolean(
@@ -870,7 +887,7 @@ export default function StudentHomeworkTable({
       })()}
 
       {/* 📜 이전 수업 과제 기록 더보기 / 접기 버튼 */}
-      {hasMoreRows && (
+      {hasMoreRows && (viewMode === 'TABLE' || isEditable || showDailyCards) && (
         <div className="flex justify-center pt-1">
           <button
             type="button"

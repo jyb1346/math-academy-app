@@ -6,7 +6,11 @@ import {
   getEffectiveOperatingHours,
   ensureUpcomingAutoClinicSchedules,
 } from '@/lib/clinicAutoEnsure';
-import { WEEKDAY_LABELS_KO } from '@/lib/clinicUtils';
+import {
+  WEEKDAY_LABELS_KO,
+  getNowKSTDateAndTime,
+  getWeekdayIndexFromDate,
+} from '@/lib/clinicUtils';
 
 // GET /api/clinic/operating-hours — 요일별 상시 클리닉 운영 시간 조회
 export async function GET(req) {
@@ -48,6 +52,37 @@ export async function POST(req) {
     const store = await loadScoreStore(db);
     store.clinicOperatingHours = normalized;
     await saveScoreStore(db, store);
+
+    // 이미 생성되어 있던 오늘 이후 공용 상시 일정(teacher_id IS NULL)의 운영 시간도 즉시 동기화
+    const { todayStr } = getNowKSTDateAndTime();
+    const { data: existingPublic } = await db
+      .from('clinic_schedules')
+      .select('id, date, start_time, end_time, is_active, teacher_id')
+      .is('teacher_id', null)
+      .gte('date', todayStr);
+
+    for (const sched of existingPublic || []) {
+      const dayIdx = getWeekdayIndexFromDate(sched.date);
+      const cfg = normalized[dayIdx];
+      if (!cfg) continue;
+
+      if (!cfg.enabled) {
+        if (sched.is_active) {
+          await db
+            .from('clinic_schedules')
+            .update({ is_active: false })
+            .eq('id', sched.id);
+        }
+      } else if (sched.start_time !== cfg.startTime || sched.end_time !== cfg.endTime) {
+        await db
+          .from('clinic_schedules')
+          .update({
+            start_time: cfg.startTime,
+            end_time: cfg.endTime,
+          })
+          .eq('id', sched.id);
+      }
+    }
 
     // 변경된 운영 시간 기준으로 향후 14일 누락 일정 즉시 자동 생성
     await ensureUpcomingAutoClinicSchedules(db, store, { force: true });

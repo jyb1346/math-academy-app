@@ -71,7 +71,7 @@ export default function AssistantClinicPage() {
       if (isInitial) setLoading(true);
       else setRefreshing(true);
 
-      const res = await fetch('/api/clinic/assistant/today');
+      const res = await fetch('/api/clinic/assistant/today', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '조회 실패');
 
@@ -116,6 +116,18 @@ export default function AssistantClinicPage() {
     }
     init();
   }, [router, fetchTodayClinic]);
+
+  // 🔄 20초 주기 백그라운드 자동 동기화 (조교 여러 명·로비 키오스크·선생님 화면 실시간 일치)
+  // 단, 상세 팝업이나 현장 등록 모달이 열려 있거나 탭이 비활성 상태일 때는 입력 방해를 막기 위해 건너뜀
+  useEffect(() => {
+    if (!user) return;
+    const syncTimer = setInterval(() => {
+      if (detailBookingId || showAddModal) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchTodayClinic(false);
+    }, 20000);
+    return () => clearInterval(syncTimer);
+  }, [user, detailBookingId, showAddModal, fetchTodayClinic]);
 
   // 현재 KST 분 & 시각 라벨
   const currentKstMins = useMemo(() => {
@@ -432,6 +444,10 @@ export default function AssistantClinicPage() {
                 <h1 className="text-base font-black text-slate-900">오늘의 클리닉 관제판</h1>
                 <span className="text-xs font-black px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
                   {todayLabel || today}
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>20초 자동동기화</span>
                 </span>
               </div>
               <p className="text-[11px] font-bold text-slate-500">

@@ -185,7 +185,7 @@ export async function GET(req) {
             : Object.values(sharedScoreStore.clinicRegularRequests || {}).filter(
                 (r) => r && r.status === 'PENDING'
               ),
-          operatingHours: isStudent ? undefined : getEffectiveOperatingHours(sharedScoreStore),
+          operatingHours: getEffectiveOperatingHours(sharedScoreStore),
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );
@@ -304,6 +304,7 @@ export async function GET(req) {
           myBookings: bookingList.filter((b) => b.student_id === user.id),
           regularClinic: sharedScoreStore.clinicRegulars?.[user.id] || null,
           pendingRegularRequest: sharedScoreStore.clinicRegularRequests?.[user.id] || null,
+          operatingHours: getEffectiveOperatingHours(sharedScoreStore),
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );

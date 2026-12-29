@@ -10,6 +10,8 @@ import {
   getClinicPurposeInfo,
   generateTimeIntervals,
   getWeekdayIndexFromDate,
+  getNowKSTDateAndTime,
+  timeToMinutes,
 } from '@/lib/clinicUtils';
 
 function isScheduleEligibleForStudent(sched, student) {
@@ -40,7 +42,14 @@ const KEYPAD_ROWS = [
   ['CLEAR', '0', 'BACK'],
 ];
 
-const DEFAULT_ARRIVAL_TIMES = generateTimeIntervals('14:00', '22:00', 30).map((i) => i.startTime);
+const DEFAULT_OPERATING_HOURS = WEEKDAY_LABELS_KO.map((label, idx) => ({
+  dayIdx: idx,
+  label,
+  enabled: idx < 5,
+  startTime: idx < 5 ? '15:00' : '10:00',
+  endTime: idx < 5 ? '22:00' : '18:00',
+}));
+const DEFAULT_ARRIVAL_TIMES = generateTimeIntervals('15:00', '22:00', 30).map((i) => i.startTime);
 
 export default function KioskClinicPage() {
   const router = useRouter();
@@ -55,6 +64,7 @@ export default function KioskClinicPage() {
   // 뒷자리 4자리가 같은 학생이 2명 이상일 때만 표시되는 본인 선택 목록
   const [matchedStudents, setMatchedStudents] = useState([]);
   const [schedules, setSchedules] = useState([]);
+  const [operatingHours, setOperatingHours] = useState(DEFAULT_OPERATING_HOURS);
 
   // Step 2: 선택된 본인 학생 & 도착 시간 선택 (최초 고정 등록=무조건 테스트 OR 추가 방문)
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -171,6 +181,15 @@ export default function KioskClinicPage() {
         setHasActiveSchedules(Boolean(data.hasActiveSchedules));
         const matches = data.matches || [];
         const fetchedSchedules = data.schedules || [];
+        if (Array.isArray(data.operatingHours) && data.operatingHours.length === 7) {
+          setOperatingHours(data.operatingHours);
+          const firstEnabled = data.operatingHours.find((d) => d.enabled);
+          if (firstEnabled) {
+            setRegWeekday((prev) =>
+              data.operatingHours[prev]?.enabled ? prev : firstEnabled.dayIdx
+            );
+          }
+        }
 
         if (matches.length === 0) {
           setLookupError(
@@ -252,16 +271,25 @@ export default function KioskClinicPage() {
   }, [eligibleSchedules, selectedScheduleId]);
 
   const regularTimeOptions = useMemo(() => {
+    const cfg = operatingHours[Number(regWeekday)];
+    if (cfg && cfg.enabled && cfg.startTime && cfg.endTime) {
+      return generateTimeIntervals(cfg.startTime, cfg.endTime, 30).map((i) => i.startTime);
+    }
     const matching = eligibleSchedules.find((s) => getWeekdayIndexFromDate(s.date) === Number(regWeekday));
     if (matching && Array.isArray(matching.intervals) && matching.intervals.length > 0) {
       return matching.intervals.map((i) => i.startTime);
     }
     return DEFAULT_ARRIVAL_TIMES;
-  }, [eligibleSchedules, regWeekday]);
+  }, [operatingHours, eligibleSchedules, regWeekday]);
+
+  const effectiveRegStartTime = useMemo(() => {
+    if (regularTimeOptions.includes(regStartTime)) return regStartTime;
+    return regularTimeOptions[0] || '';
+  }, [regularTimeOptions, regStartTime]);
 
   // ⭐ 최초 고정 클리닉 등록 (무조건 📝 테스트 고정)
   const handleSubmitInitialRegular = async () => {
-    if (!selectedStudent || !regStartTime) return;
+    if (!selectedStudent || !effectiveRegStartTime) return;
     try {
       setSubmitting(true);
       const res = await fetch('/api/clinic/regular', {
@@ -271,7 +299,7 @@ export default function KioskClinicPage() {
           action: 'SET_INITIAL',
           studentId: selectedStudent.id,
           weekday: regWeekday,
-          startTime: regStartTime,
+          startTime: effectiveRegStartTime,
           purpose: 'TEST',
         }),
       });
@@ -281,10 +309,46 @@ export default function KioskClinicPage() {
       setCompletedResult({
         studentName: selectedStudent.name,
         subtitle: '매주 고정 클리닉(테스트) 시간이 등록되었습니다!',
-        detail: `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 · ${regStartTime} 도착 (📝 테스트)`,
+        detail: `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 · ${effectiveRegStartTime} 도착 (📝 테스트)`,
       });
     } catch (err) {
       alert(`등록 실패: ${err.message}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // ❌ 추가 방문 예약 취소 (로비 태블릿에서도 실수 시 즉시 취소 가능)
+  const handleCancelExtraVisit = async (booking) => {
+    if (!selectedStudent || !booking || booking.is_main) return;
+    if (!confirm(`${booking.start_time} 추가 방문 예약을 취소하시겠습니까?`)) return;
+    try {
+      setSubmitting(true);
+      const res = await fetch(
+        `/api/clinic/kiosk?bookingId=${encodeURIComponent(booking.id)}&studentId=${encodeURIComponent(
+          selectedStudent.id
+        )}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '취소 실패');
+
+      // 현재 화면의 해당 학생 예약 목록에서 즉시 제거
+      setSchedules((prev) =>
+        prev.map((s) => {
+          const list = s.bookingsByStudent?.[selectedStudent.id];
+          if (!Array.isArray(list)) return s;
+          return {
+            ...s,
+            bookingsByStudent: {
+              ...s.bookingsByStudent,
+              [selectedStudent.id]: list.filter((b) => b.id !== booking.id),
+            },
+          };
+        })
+      );
+    } catch (err) {
+      alert(`취소 실패: ${err.message}`);
     } finally {
       setSubmitting(false);
     }
@@ -547,20 +611,27 @@ export default function KioskClinicPage() {
             <div className="space-y-2">
               <div className="text-sm font-black text-slate-700">1. 매주 올 요일</div>
               <div className="grid grid-cols-7 gap-2">
-                {WEEKDAY_LABELS_KO.map((label, idx) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => setRegWeekday(idx)}
-                    className={`py-4 rounded-2xl text-lg font-black border-2 transition cursor-pointer ${
-                      regWeekday === idx
-                        ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
-                        : 'bg-white border-slate-200 text-slate-800 hover:bg-indigo-50'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                {WEEKDAY_LABELS_KO.map((label, idx) => {
+                  const isEnabled = Boolean(operatingHours[idx]?.enabled);
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      disabled={!isEnabled}
+                      onClick={() => isEnabled && setRegWeekday(idx)}
+                      className={`py-4 rounded-2xl text-lg font-black border-2 transition ${
+                        !isEnabled
+                          ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
+                          : regWeekday === idx
+                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-md cursor-pointer'
+                          : 'bg-white border-slate-200 text-slate-800 hover:bg-indigo-50 cursor-pointer'
+                      }`}
+                    >
+                      <div>{label}</div>
+                      {!isEnabled && <div className="text-[10px] font-bold">휴무</div>}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -573,7 +644,7 @@ export default function KioskClinicPage() {
                     type="button"
                     onClick={() => setRegStartTime(t)}
                     className={`py-3.5 rounded-2xl font-mono text-base font-black border-2 transition cursor-pointer ${
-                      regStartTime === t
+                      effectiveRegStartTime === t
                         ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
                         : 'bg-white border-slate-200 text-slate-900 hover:bg-indigo-50'
                     }`}
@@ -586,13 +657,13 @@ export default function KioskClinicPage() {
 
             <button
               type="button"
-              disabled={submitting || !regStartTime}
+              disabled={submitting || !effectiveRegStartTime}
               onClick={handleSubmitInitialRegular}
               className="w-full py-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-black text-lg shadow-lg transition cursor-pointer"
             >
               {submitting
                 ? '등록 중...'
-                : `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 ${regStartTime} (📝 테스트) 고정 등록 완료`}
+                : `⭐ 매주 ${WEEKDAY_LABELS_KO[regWeekday]}요일 ${effectiveRegStartTime} (📝 테스트) 고정 등록 완료`}
             </button>
           </div>
         ) : (
@@ -629,24 +700,69 @@ export default function KioskClinicPage() {
                 <h3 className="text-lg font-black text-slate-900">➕ 추가 방문 신청하기</h3>
 
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  {eligibleSchedules.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedScheduleId(s.id);
-                        setExtraStartTime('');
-                      }}
-                      className={`px-4 py-3 rounded-2xl text-sm font-black whitespace-nowrap cursor-pointer ${
-                        currentSchedule.id === s.id
-                          ? 'bg-slate-900 text-white shadow-md'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      📅 {formatDateWithDayKo(s.date)}
-                    </button>
-                  ))}
+                  {eligibleSchedules.map((s) => {
+                    const myDayList = s.bookingsByStudent?.[selectedStudent.id] || [];
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedScheduleId(s.id);
+                          setExtraStartTime('');
+                        }}
+                        className={`px-4 py-3 rounded-2xl text-sm font-black whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                          currentSchedule.id === s.id
+                            ? 'bg-slate-900 text-white shadow-md'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        <span>📅 {formatDateWithDayKo(s.date)}</span>
+                        {myDayList.length > 0 && (
+                          <span className="text-[11px] bg-emerald-400 text-slate-950 px-1.5 py-0.5 rounded font-black">
+                            {myDayList.length}건
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {/* 선택한 날짜에 이미 신청된 본인 예약 목록 (추가 방문은 바로 취소 가능) */}
+                {(currentSchedule.bookingsByStudent?.[selectedStudent.id] || []).length > 0 && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+                    <div className="text-xs font-black text-emerald-800">
+                      ✅ {formatDateWithDayKo(currentSchedule.date)} 신청된 내 방문
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {(currentSchedule.bookingsByStudent?.[selectedStudent.id] || []).map((b) => {
+                        const pInfo = getClinicPurposeInfo(b.purpose);
+                        return (
+                          <span
+                            key={b.id}
+                            className="inline-flex items-center gap-2 bg-white border border-emerald-300 text-emerald-950 px-3 py-1.5 rounded-xl text-sm font-black"
+                          >
+                            <span>{b.is_main ? '⭐고정' : '+추가'}</span>
+                            <span className="font-mono">{b.start_time} 도착</span>
+                            <span className={`text-xs px-2 py-0.5 rounded border ${pInfo.badgeClass}`}>
+                              {pInfo.emoji} {pInfo.label}
+                            </span>
+                            {!b.is_main && b.status === 'BOOKED' && (
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => handleCancelExtraVisit(b)}
+                                title="추가 방문 취소"
+                                className="ml-1 px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-black cursor-pointer"
+                              >
+                                ✕ 취소
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-3 gap-3">
                   {CLINIC_PURPOSE_LIST.map((p) => (
@@ -667,30 +783,43 @@ export default function KioskClinicPage() {
                 </div>
 
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
-                  {(currentSchedule.intervals || []).map((item) => {
-                    const isSelected = extraStartTime === item.startTime;
-                    const isFull = item.isFull;
-                    return (
-                      <button
-                        key={item.startTime}
-                        type="button"
-                        disabled={isFull}
-                        onClick={() => setExtraStartTime(item.startTime)}
-                        className={`p-3.5 rounded-2xl border-2 text-center transition cursor-pointer ${
-                          isFull
-                            ? 'bg-slate-100 border-slate-200 opacity-45 cursor-not-allowed'
-                            : isSelected
-                            ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
-                            : 'bg-white border-slate-200 text-slate-900 hover:bg-indigo-50'
-                        }`}
-                      >
-                        <div className="font-mono text-base font-black">{item.startTime}</div>
-                        <div className="text-[11px] font-bold mt-0.5">
-                          {isFull ? '마감' : isSelected ? '선택됨' : `재실 ${item.peakCount || 0}명`}
-                        </div>
-                      </button>
-                    );
-                  })}
+                  {(() => {
+                    const { todayStr, nowTimeStr } = getNowKSTDateAndTime();
+                    const nowMins = timeToMinutes(nowTimeStr);
+                    const isToday = currentSchedule.date === todayStr;
+                    return (currentSchedule.intervals || []).map((item) => {
+                      const isSelected = extraStartTime === item.startTime;
+                      const isFull = item.isFull;
+                      const isPast = isToday && timeToMinutes(item.startTime) < nowMins;
+                      const disabled = isFull || isPast;
+                      return (
+                        <button
+                          key={item.startTime}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => !disabled && setExtraStartTime(item.startTime)}
+                          className={`p-3.5 rounded-2xl border-2 text-center transition ${
+                            disabled
+                              ? 'bg-slate-100 border-slate-200 opacity-45 cursor-not-allowed'
+                              : isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-700 shadow-md cursor-pointer'
+                              : 'bg-white border-slate-200 text-slate-900 hover:bg-indigo-50 cursor-pointer'
+                          }`}
+                        >
+                          <div className="font-mono text-base font-black">{item.startTime}</div>
+                          <div className="text-[11px] font-bold mt-0.5">
+                            {isPast
+                              ? '지난 시간'
+                              : isFull
+                              ? '마감'
+                              : isSelected
+                              ? '선택됨'
+                              : `재실 ${item.peakCount || 0}명`}
+                          </div>
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
 
                 <button

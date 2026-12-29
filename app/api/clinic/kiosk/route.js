@@ -2,7 +2,10 @@ import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
-import { ensureUpcomingAutoClinicSchedules } from '@/lib/clinicAutoEnsure';
+import {
+  ensureUpcomingAutoClinicSchedules,
+  getEffectiveOperatingHours,
+} from '@/lib/clinicAutoEnsure';
 import {
   getNowKSTDateAndTime,
   normalizeClinicSchedule,
@@ -266,6 +269,7 @@ export async function GET(req) {
       hasActiveSchedules: activeSchedules.length > 0,
       matches: matchesWithRegular,
       schedules: schedulesPayload,
+      operatingHours: getEffectiveOperatingHours(scoreStore),
     });
   } catch (err) {
     console.error('GET /api/clinic/kiosk error:', err);
@@ -301,12 +305,39 @@ export async function POST(req) {
         return NextResponse.json({ error: '학생 정보를 찾을 수 없습니다.' }, { status: 404 });
       }
       const sched = normalizeClinicSchedule(schedRow);
+      const { todayStr, nowTimeStr } = getNowKSTDateAndTime();
+      const startMins = timeToMinutes(startTime);
+      const schedStartMins = timeToMinutes(sched.start_time);
+      const schedEndMins = timeToMinutes(sched.end_time);
+      if (startMins < schedStartMins || startMins >= schedEndMins) {
+        return NextResponse.json(
+          { error: `운영 시간(${sched.start_time}~${sched.end_time}) 내의 도착 시간을 선택해 주세요.` },
+          { status: 400 }
+        );
+      }
+      if (sched.date === todayStr && startMins < timeToMinutes(nowTimeStr)) {
+        return NextResponse.json(
+          { error: '이미 지나간 시간은 신청할 수 없습니다. 현재 시각 이후의 시간을 선택해 주세요.' },
+          { status: 400 }
+        );
+      }
+
       const computedEndTime = computeArrivalEndTime(startTime, sched.end_time);
       const { data: existingBookings } = await db
         .from('clinic_bookings')
         .select('*')
         .eq('schedule_id', scheduleId)
         .neq('status', 'CANCELLED');
+
+      const alreadySameDay = (existingBookings || []).find(
+        (b) => String(b.student_id) === String(studentId) && b.start_time === startTime
+      );
+      if (alreadySameDay) {
+        return NextResponse.json(
+          { error: '이미 해당 요일·시간에 신청되어 있습니다.' },
+          { status: 400 }
+        );
+      }
 
       if (sched.max_capacity && sched.max_capacity > 0) {
         const cap = checkMultipleRangesCapacity(
@@ -507,6 +538,58 @@ export async function POST(req) {
     });
   } catch (err) {
     console.error('POST /api/clinic/kiosk error:', err);
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+// DELETE /api/clinic/kiosk — 로비 태블릿에서 본인이 신청한 추가 방문(비고정·미출석) 취소
+export async function DELETE(req) {
+  const { error } = requireRole(req, ['KIOSK', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  if (error) return error;
+
+  try {
+    const { searchParams } = new URL(req.url);
+    const bookingId = String(searchParams.get('bookingId') || '').trim();
+    const studentId = String(searchParams.get('studentId') || '').trim();
+
+    if (!bookingId || !studentId) {
+      return NextResponse.json({ error: '예약 및 학생 정보가 필요합니다.' }, { status: 400 });
+    }
+
+    const db = getSupabaseAdmin(req);
+    const { data: booking } = await db
+      .from('clinic_bookings')
+      .select('id, student_id, status, memo, subject')
+      .eq('id', bookingId)
+      .maybeSingle();
+
+    if (!booking) {
+      return NextResponse.json({ error: '예약 내역을 찾을 수 없습니다.' }, { status: 404 });
+    }
+    if (String(booking.student_id) !== studentId) {
+      return NextResponse.json({ error: '본인의 예약만 취소할 수 있습니다.' }, { status: 403 });
+    }
+    if (parseBookingMeta(booking).is_main) {
+      return NextResponse.json(
+        { error: '매주 고정 클리닉은 로비에서 취소할 수 없습니다. 담당 선생님께 문의해 주세요.' },
+        { status: 400 }
+      );
+    }
+    if (booking.status !== 'BOOKED') {
+      return NextResponse.json(
+        { error: '이미 출석·완료 처리된 예약은 취소할 수 없습니다.' },
+        { status: 400 }
+      );
+    }
+
+    const { error: delErr } = await db.from('clinic_bookings').delete().eq('id', bookingId);
+    if (delErr) {
+      return NextResponse.json({ error: delErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/clinic/kiosk error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

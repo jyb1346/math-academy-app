@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, saveScoreStore } from '@/lib/scoreStore';
+import { getEffectiveOperatingHours } from '@/lib/clinicAutoEnsure';
+import { isStudentInTeacherScope } from '@/lib/teacherScope';
 import { sendPushToUsers } from '@/lib/pushService';
 import {
   getNowKSTDateAndTime,
@@ -14,7 +16,27 @@ import {
   WEEKDAY_LABELS_KO,
   parseBookingMeta,
   mergeBookingMeta,
+  timeToMinutes,
 } from '@/lib/clinicUtils';
+
+function validateOperatingSlot(store, weekday, startTime) {
+  const wd = Number(weekday);
+  if (!Number.isInteger(wd) || wd < 0 || wd > 6 || !startTime) {
+    return '요일과 도착 시간을 선택해 주세요.';
+  }
+  const opHours = getEffectiveOperatingHours(store);
+  const cfg = opHours[wd];
+  if (!cfg || !cfg.enabled) {
+    return `${WEEKDAY_LABELS_KO[wd] || ''}요일은 클리닉 미운영 요일입니다. 운영 중인 요일을 선택해 주세요.`;
+  }
+  const startMins = timeToMinutes(String(startTime).trim());
+  const openMins = timeToMinutes(cfg.startTime);
+  const closeMins = timeToMinutes(cfg.endTime);
+  if (startMins < openMins || startMins >= closeMins) {
+    return `${WEEKDAY_LABELS_KO[wd]}요일 운영 시간(${cfg.startTime}~${cfg.endTime}) 내의 도착 시간을 선택해 주세요.`;
+  }
+  return null;
+}
 
 function isScheduleEligibleForStudent(sched, studentMeta) {
   const targetType = sched.target_type || (sched.target_class_id ? 'CLASS' : 'TEACHER_STUDENTS');
@@ -206,8 +228,9 @@ export async function POST(req) {
         );
       }
       const wd = Number(weekday);
-      if (!Number.isInteger(wd) || wd < 0 || wd > 6 || !startTime) {
-        return NextResponse.json({ error: '요일과 도착 시간을 선택해 주세요.' }, { status: 400 });
+      const slotErr = validateOperatingSlot(store, wd, startTime);
+      if (slotErr) {
+        return NextResponse.json({ error: slotErr }, { status: 400 });
       }
       const nextRegular = {
         weekday: wd,
@@ -229,8 +252,9 @@ export async function POST(req) {
         return NextResponse.json({ error: '학생만 변경 요청을 보낼 수 있습니다.' }, { status: 403 });
       }
       const wd = Number(weekday);
-      if (!Number.isInteger(wd) || wd < 0 || wd > 6 || !startTime) {
-        return NextResponse.json({ error: '변경할 요일과 도착 시간을 선택해 주세요.' }, { status: 400 });
+      const slotErr = validateOperatingSlot(store, wd, startTime);
+      if (slotErr) {
+        return NextResponse.json({ error: slotErr }, { status: 400 });
       }
       if (!String(reason || '').trim()) {
         return NextResponse.json({ error: '변경 사유를 입력해 주세요.' }, { status: 400 });
@@ -267,15 +291,25 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, pendingRequest: reqItem });
     }
 
-    // 3. 이하 액션은 교사/원장/관리자 전용
+    // 3. 이하 액션은 교사/원장/관리자 전용 (일반 강사는 본인 담당 학생만 허용)
     if (!isStaff) {
       return NextResponse.json({ error: '담당 선생님 권한이 필요합니다.' }, { status: 403 });
+    }
+    if (user.role === 'TEACHER') {
+      const allowed = await isStudentInTeacherScope(db, user.id, targetStudentId);
+      if (!allowed) {
+        return NextResponse.json(
+          { error: '본인 담당 학생의 고정 클리닉만 관리할 수 있습니다.' },
+          { status: 403 }
+        );
+      }
     }
 
     if (action === 'ADMIN_SET') {
       const wd = Number(weekday);
-      if (!Number.isInteger(wd) || wd < 0 || wd > 6 || !startTime) {
-        return NextResponse.json({ error: '요일과 도착 시간을 선택해 주세요.' }, { status: 400 });
+      const slotErr = validateOperatingSlot(store, wd, startTime);
+      if (slotErr) {
+        return NextResponse.json({ error: slotErr }, { status: 400 });
       }
       const nextRegular = {
         weekday: wd,

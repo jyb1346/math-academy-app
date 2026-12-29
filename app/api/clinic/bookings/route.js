@@ -44,7 +44,7 @@ export async function POST(req) {
     const isStudent = user.role === 'STUDENT';
     const isAssistant = user.role === 'ASSISTANT';
     const targetStudentId = isStudent ? user.id : studentId || user.id;
-    const { todayStr } = getNowKSTDateAndTime();
+    const { todayStr, nowTimeStr } = getNowKSTDateAndTime();
 
     // =========================================================================
     // 🎯 개편 모드 ('ARRIVAL'): 요일 + 도착 시간(30분 단위) + 방문 목적(테스트/보충/자습) 단일 신청
@@ -82,6 +82,12 @@ export async function POST(req) {
       if (startMins < schedStartMins || startMins >= schedEndMins) {
         return NextResponse.json(
           { error: `운영 시간(${sched.start_time}~${sched.end_time}) 내의 도착 시간을 선택해 주세요.` },
+          { status: 400 }
+        );
+      }
+      if (isStudent && sched.date === todayStr && startMins < timeToMinutes(nowTimeStr)) {
+        return NextResponse.json(
+          { error: '이미 지나간 시간은 신청할 수 없습니다. 현재 시각 이후의 시간을 선택해 주세요.' },
           { status: 400 }
         );
       }

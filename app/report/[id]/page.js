@@ -261,6 +261,9 @@ function StudentReportContent() {
               <StudentHomeworkTable
                 studentName={studentName}
                 evaluations={studentAllEvals}
+                defaultViewMode="CARDS"
+                defaultShowDailyCards={true}
+                defaultOnlyIncomplete={false}
               />
             </div>
           </div>

@@ -9,6 +9,8 @@ export default function PostCreateForm({
   setNewCategory,
   dueDate,
   setDueDate,
+  postDate,
+  setPostDate,
   title,
   setTitle,
   content,
@@ -59,13 +61,26 @@ export default function PostCreateForm({
             <option value="VIDEO">🎬 복습 영상</option>
           </select>
 
-          {newCategory === 'HOMEWORK' && (
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5" title="과거 날짜를 지정하면 해당 날짜 순서(게시물 사이)에 끼워 등록됩니다">
+            <span className="text-[11px] font-black text-slate-600 whitespace-nowrap">📅 게시일</span>
             <input
               type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="p-2.5 border rounded-xl text-sm bg-blue-50 border-blue-200 font-bold text-blue-700"
+              value={postDate || ''}
+              onChange={(e) => setPostDate(e.target.value)}
+              className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none"
             />
+          </div>
+
+          {newCategory === 'HOMEWORK' && (
+            <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200 rounded-xl px-2.5 py-1.5">
+              <span className="text-[11px] font-black text-blue-700 whitespace-nowrap">⏰ 마감일</span>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="text-xs font-bold text-blue-700 bg-transparent focus:outline-none"
+              />
+            </div>
           )}
         </div>
 

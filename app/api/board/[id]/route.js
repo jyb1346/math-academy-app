@@ -9,16 +9,20 @@ export async function PATCH(req, { params }) {
 
   const { id } = await params;
   const body = await req.json();
-  const { title, content, category, classId, dueDate } = body;
+  const { title, content, category, classId, dueDate, postDate } = body;
 
   if (!title || !title.trim()) {
     return NextResponse.json({ error: '제목을 입력해 주세요.' }, { status: 400 });
   }
 
   const db = getSupabaseAdmin(req);
+  const { data: existing } = await db
+    .from('posts')
+    .select('author_id, created_at')
+    .eq('id', id)
+    .maybeSingle();
 
   if (user.role === 'TEACHER') {
-    const { data: existing } = await db.from('posts').select('author_id').eq('id', id).maybeSingle();
     if (!existing || String(existing.author_id) !== String(user.id)) {
       return NextResponse.json({ error: '본인이 작성한 게시글만 수정할 수 있습니다.' }, { status: 403 });
     }
@@ -37,6 +41,16 @@ export async function PATCH(req, { params }) {
     class_id: classId || null,
     due_date: category === 'HOMEWORK' ? dueDate || null : null,
   };
+
+  if (postDate && /^\d{4}-\d{2}-\d{2}$/.test(String(postDate).trim())) {
+    const cleanDate = String(postDate).trim();
+    const existingKstDate = existing?.created_at
+      ? new Date(new Date(existing.created_at).getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      : '';
+    if (cleanDate !== existingKstDate) {
+      updateData.created_at = `${cleanDate}T12:00:00+09:00`;
+    }
+  }
 
   const { error: updateErr } = await db.from('posts').update(updateData).eq('id', id);
   if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 });

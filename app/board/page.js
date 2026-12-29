@@ -386,6 +386,7 @@ function BoardMain() {
   const [category, setCategory] = useState('ALL');
   const [newCategory, setNewCategory] = useState('HOMEWORK');
   const [dueDate, setDueDate] = useState('');
+  const [postDate, setPostDate] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [posts, setPosts] = useState([]);
@@ -407,6 +408,7 @@ function BoardMain() {
   const [editCategory, setEditCategory] = useState('HOMEWORK');
   const [editTargetClassId, setEditTargetClassId] = useState('');
   const [editDueDate, setEditDueDate] = useState('');
+  const [editPostDate, setEditPostDate] = useState('');
   const [editGoogleFormUrl, setEditGoogleFormUrl] = useState('');
   const [editYoutubeUrl, setEditYoutubeUrl] = useState('');
   const [editHomeworkList, setEditHomeworkList] = useState([]);
@@ -513,7 +515,9 @@ function BoardMain() {
   };
 
   useEffect(() => {
-    setDueDate(new Date().toISOString().split('T')[0]);
+    const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().split('T')[0];
+    setDueDate(todayKst);
+    setPostDate(todayKst);
 
     const userData = localStorage.getItem('user');
     if (!userData) {
@@ -748,6 +752,7 @@ function BoardMain() {
           category: newCategory,
           classId: validClassId,
           dueDate,
+          postDate,
           pushTargetUserIds: targetUserIds,
           pushTitle: `[품수학 ${matchedClass ? matchedClass.name : '내 담당반 공지'}] ${title.trim()}`,
           pushMessage: newCategory === 'HOMEWORK' ? '새로운 숙제가 등록되었습니다. 기한을 확인하세요.' : '새로운 공지사항이 등록되었습니다.',
@@ -777,6 +782,10 @@ function BoardMain() {
     setEditCategory(post.category || 'HOMEWORK');
     setEditTargetClassId(post.class_id ? String(post.class_id) : 'ALL_STUDENTS');
     setEditDueDate(post.due_date || new Date().toISOString().split('T')[0]);
+    const postCreatedKst = post.created_at
+      ? new Date(new Date(post.created_at).getTime() + 9 * 60 * 60 * 1000).toISOString().split('T')[0]
+      : new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().split('T')[0];
+    setEditPostDate(postCreatedKst);
 
     const postContent = post.content || '';
 
@@ -901,6 +910,7 @@ function BoardMain() {
           category: editCategory,
           classId: validClassId,
           dueDate: editDueDate,
+          postDate: editPostDate,
         }),
       });
       const updateData = await updateRes.json();
@@ -1074,6 +1084,8 @@ function BoardMain() {
             setNewCategory={setNewCategory}
             dueDate={dueDate}
             setDueDate={setDueDate}
+            postDate={postDate}
+            setPostDate={setPostDate}
             title={title}
             setTitle={setTitle}
             content={content}
@@ -1378,6 +1390,8 @@ function BoardMain() {
           setEditCategory={setEditCategory}
           editDueDate={editDueDate}
           setEditDueDate={setEditDueDate}
+          editPostDate={editPostDate}
+          setEditPostDate={setEditPostDate}
           editTitle={editTitle}
           setEditTitle={setEditTitle}
           editContent={editContent}

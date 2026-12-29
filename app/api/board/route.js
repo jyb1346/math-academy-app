@@ -139,7 +139,7 @@ export async function POST(req) {
   if (error) return error;
 
   const body = await req.json();
-  const { title, content, category, classId, dueDate, pushTargetUserIds, pushTitle, pushMessage } = body;
+  const { title, content, category, classId, dueDate, postDate, pushTargetUserIds, pushTitle, pushMessage } = body;
 
   if (!title || !title.trim()) {
     return NextResponse.json({ error: '제목을 입력해 주세요.' }, { status: 400 });
@@ -155,6 +155,7 @@ export async function POST(req) {
     }
   }
 
+  const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const postData = {
     title: title.trim(),
     content: content || '',
@@ -163,6 +164,9 @@ export async function POST(req) {
     class_id: classId || null,
     due_date: category === 'HOMEWORK' ? dueDate || null : null,
   };
+  if (postDate && /^\d{4}-\d{2}-\d{2}$/.test(String(postDate).trim()) && String(postDate).trim() !== todayKst) {
+    postData.created_at = `${String(postDate).trim()}T12:00:00+09:00`;
+  }
 
   const { data: inserted, error: insertErr } = await db.from('posts').insert([postData]).select('id').single();
   if (insertErr) return NextResponse.json({ error: insertErr.message }, { status: 500 });

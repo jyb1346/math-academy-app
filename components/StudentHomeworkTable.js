@@ -1,8 +1,7 @@
 'use client';
 
 import React, { useMemo, useState, useEffect } from 'react';
-import { parseEvaluationRecord, HOMEWORK_STATUS_OPTIONS, analyzeStudentLearningState } from '@/lib/evalUtils';
-import StudentDiagnosticCard from '@/components/StudentDiagnosticCard';
+import { parseEvaluationRecord, HOMEWORK_STATUS_OPTIONS } from '@/lib/evalUtils';
 
 /**
  * 📊 학생별 진도 & 교재별 과제 체크표 (엑셀 과제표 + 일자별 카드 뷰)
@@ -16,7 +15,6 @@ import StudentDiagnosticCard from '@/components/StudentDiagnosticCard';
 export default function StudentHomeworkTable({
   studentName = '학생',
   evaluations = [],
-  studentScores = [],
   isEditable = false,
   currentUserId = null,
   userRole = null,
@@ -45,6 +43,8 @@ export default function StudentHomeworkTable({
   const [viewMode, setViewMode] = useState('TABLE');
   // 🔥 학생 카드 뷰에서 완료된 숙제는 숨기고 안 한 숙제만 보기 (기본: 학생 true, 선생님 false)
   const [onlyIncomplete, setOnlyIncomplete] = useState(!isEditable);
+  // 📅 학생 카드 뷰에서 아래 일자별 상세 카드는 기본 접힘 (눌러서 펼치기)
+  const [showDailyCards, setShowDailyCards] = useState(isEditable);
 
   useEffect(() => {
     if (!isEditable && typeof window !== 'undefined' && window.innerWidth < 640) {
@@ -54,18 +54,6 @@ export default function StudentHomeworkTable({
 
   // 📌 최근 진행 중인 교재만 필터링 여부 (기본 true)
   const [onlyActiveBooks, setOnlyActiveBooks] = useState(true);
-
-  // 🧠 선생님 전용: 학생 학습 상태 AI 정밀 진단 기간 범위 ('RECENT_4W' | 'ALL')
-  const [diagnosticPeriodScope, setDiagnosticPeriodScope] = useState('RECENT_4W');
-
-  // 🧠 선생님 전용: 학생 학습 상태 AI 정밀 진단 계산 (내신/모의고사 성적 교차 연동 포함)
-  const diagnostic = useMemo(() => {
-    if (!isEditable) return null;
-    return analyzeStudentLearningState(evaluations, {
-      periodScope: diagnosticPeriodScope,
-      studentScores,
-    });
-  }, [evaluations, isEditable, diagnosticPeriodScope, studentScores]);
 
   // 1. 모든 평가 레코드에서 사용된 고유 교재명 목록 추출 및 최신 사용순 정렬
   const { tableRows, allBookNames, activeBookNames } = useMemo(() => {
@@ -425,17 +413,6 @@ export default function StudentHomeworkTable({
       </div>
 
       {/* ========================================================= */}
-      {/* 🧠 선생님 전용: 학생 학습 상태 AI 정밀 진단 리포트 */}
-      {isEditable && diagnostic && (
-        <StudentDiagnosticCard
-          studentName={studentName}
-          diagnostic={diagnostic}
-          defaultExpanded={false}
-          periodScope={diagnosticPeriodScope}
-          onPeriodScopeChange={setDiagnosticPeriodScope}
-        />
-      )}
-
       {/* 1. 📊 엑셀 스타일 테이블 뷰 (상단 헤더 Sticky + 좌측 [날짜]만 Sticky 고정) */}
       {/* ========================================================= */}
       {viewMode === 'TABLE' && (
@@ -719,10 +696,13 @@ export default function StudentHomeworkTable({
             ) : (
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 text-xs font-black text-emerald-800 flex items-center justify-between gap-2">
                 <span>🎉 최근 부여된 숙제를 모두 완료했습니다!</span>
-                {onlyIncomplete && (
+                {!showDailyCards && (
                   <button
                     type="button"
-                    onClick={() => setOnlyIncomplete(false)}
+                    onClick={() => {
+                      setOnlyIncomplete(false);
+                      setShowDailyCards(true);
+                    }}
                     className="text-[11px] bg-white border border-emerald-300 text-emerald-800 px-2.5 py-1 rounded-lg font-black cursor-pointer shrink-0"
                   >
                     완료 기록 보기
@@ -732,7 +712,19 @@ export default function StudentHomeworkTable({
             )
           )}
 
-          {cardRowsToRender.map((row, idx) => {
+          {/* 📅 학생용: 아래 일자별 수업·진도·숙제 기록 펼치기/접기 버튼 */}
+          {!isEditable && (
+            <button
+              type="button"
+              onClick={() => setShowDailyCards((prev) => !prev)}
+              className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-black text-slate-700 flex items-center justify-between transition cursor-pointer"
+            >
+              <span>📅 일자별 수업 · 진도 · 숙제 상세 보기 ({newestFirstRows.length}회)</span>
+              <span className="text-slate-500">{showDailyCards ? '접기 ▲' : '펼치기 ▼'}</span>
+            </button>
+          )}
+
+          {(isEditable || showDailyCards) && cardRowsToRender.map((row, idx) => {
             const canEditThisRow =
               isEditable &&
               Boolean(
@@ -895,7 +887,7 @@ export default function StudentHomeworkTable({
       })()}
 
       {/* 📜 이전 수업 과제 기록 더보기 / 접기 버튼 */}
-      {hasMoreRows && (
+      {hasMoreRows && (viewMode === 'TABLE' || isEditable || showDailyCards) && (
         <div className="flex justify-center pt-1">
           <button
             type="button"

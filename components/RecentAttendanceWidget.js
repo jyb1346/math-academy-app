@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { getRecentAttendanceStats } from '@/lib/evalUtils';
 
 export default function RecentAttendanceWidget({
@@ -9,6 +9,7 @@ export default function RecentAttendanceWidget({
   variant = 'student', // 'student' | 'parent'
   studentName = '',
 }) {
+  const [expanded, setExpanded] = useState(false);
   const stats = useMemo(() => {
     return getRecentAttendanceStats(evaluations, baseDate || undefined);
   }, [evaluations, baseDate]);
@@ -36,97 +37,72 @@ export default function RecentAttendanceWidget({
       : 'bg-rose-500/25 text-rose-200 border border-rose-400/50 animate-pulse';
 
     return (
-      <div className={`p-5 sm:p-6 rounded-3xl border shadow-md space-y-4 transition-all ${cardTheme}`}>
-        {/* 상단 타이틀 & 뱃지 */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-1 border-b border-white/10">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xl">⏰</span>
-            <h3 className="text-sm sm:text-base font-black tracking-tight text-white flex items-center gap-2">
-              <span>최근 3주간 출결 & 지각 현황</span>
-              <span className="text-[11px] font-bold text-slate-400">
-                ({stats.periodLabel})
-              </span>
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className={`text-[11px] font-black px-3 py-1 rounded-full ${badgeStyle}`}>
-              {isPerfect && '🔥 올출석 유지 중 (100%)'}
-              {isCaution && '⚠️ 지각 1회 주의'}
-              {isWarning && `🚨 지각 ${stats.lateCount}회 경고`}
+      <div className={`px-4 py-3 rounded-2xl border shadow-sm transition-all ${cardTheme}`}>
+        {/* 심플 상단 요약 바 (터치 시 상세 펼치기/접기) */}
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <span className="text-sm font-black text-white flex items-center gap-1.5 whitespace-nowrap">
+              <span>⏰</span>
+              <span>최근 3주 출결</span>
+            </span>
+            <span className={`text-[11px] font-black px-2 py-0.5 rounded-full whitespace-nowrap ${badgeStyle}`}>
+              {isPerfect && `🔥 ${stats.onTimeRate}%`}
+              {isCaution && `⚠️ 지각 ${stats.lateCount}회`}
+              {isWarning && `🚨 지각 ${stats.lateCount}회`}
+            </span>
+            <span className="text-[11px] font-bold text-slate-300 whitespace-nowrap">
+              출석 <strong className="text-emerald-300">{stats.attendCount}</strong> · 지각{' '}
+              <strong className={stats.lateCount > 0 ? 'text-amber-300' : 'text-slate-200'}>
+                {stats.lateCount}
+              </strong>{' '}
+              · 결석{' '}
+              <strong className={stats.absentCount > 0 ? 'text-rose-300' : 'text-slate-200'}>
+                {stats.absentCount}
+              </strong>
             </span>
           </div>
-        </div>
+          <span className="text-[11px] font-bold text-slate-300 shrink-0 whitespace-nowrap">
+            {expanded ? '접기 ▲' : '상세 ▼'}
+          </span>
+        </button>
 
-        {/* 핵심 통계 요약 박스 */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="bg-black/30 backdrop-blur-xs p-3 rounded-2xl border border-white/10 flex flex-col justify-between">
-            <span className="text-[11px] text-slate-400 font-bold">정시 출석률</span>
-            <span className={`text-xl sm:text-2xl font-black mt-1 ${isPerfect ? 'text-emerald-400' : isCaution ? 'text-amber-300' : 'text-rose-400'}`}>
-              {stats.onTimeRate}%
-            </span>
+        {/* 상세 펼침 영역 (날짜별 출결 칩 + 안내 멘트) */}
+        {expanded && (
+          <div className="mt-3 pt-3 border-t border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-300 font-bold">
+              <span>수업일자별 출결 ({stats.periodLabel})</span>
+              <span className="text-slate-400">총 {stats.records.length}회</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {stats.records.map((r) => {
+                const isLate = r.status === 'LATE';
+                const isAbsent = r.status === 'ABSENT';
+
+                let chipBorder = 'border-white/10 bg-white/5 text-slate-200';
+                if (isLate) chipBorder = 'border-amber-400/60 bg-amber-500/20 text-amber-200 font-black';
+                if (isAbsent) chipBorder = 'border-rose-400/60 bg-rose-500/20 text-rose-200 font-black';
+
+                return (
+                  <div
+                    key={r.id || r.date}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] whitespace-nowrap shrink-0 ${chipBorder}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${r.dotColor}`} />
+                    <span className="font-bold">{r.dateShort}({r.dayOfWeek})</span>
+                    <span>{r.statusLabel}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="text-[11px] font-semibold text-slate-200 bg-white/10 rounded-xl px-3 py-2 leading-relaxed">
+              {stats.studentMessage}
+            </p>
           </div>
-
-          <div className="bg-black/30 backdrop-blur-xs p-3 rounded-2xl border border-white/10 flex flex-col justify-between">
-            <span className="text-[11px] text-slate-400 font-bold">정상 출석</span>
-            <span className="text-xl sm:text-2xl font-black text-emerald-400 mt-1">
-              {stats.attendCount}<span className="text-xs text-slate-300 font-bold ml-1">회</span>
-            </span>
-          </div>
-
-          <div className="bg-black/30 backdrop-blur-xs p-3 rounded-2xl border border-white/10 flex flex-col justify-between">
-            <span className="text-[11px] text-slate-400 font-bold">지각</span>
-            <span className={`text-xl sm:text-2xl font-black mt-1 ${stats.lateCount > 0 ? 'text-amber-400' : 'text-slate-300'}`}>
-              {stats.lateCount}<span className="text-xs text-slate-300 font-bold ml-1">회</span>
-            </span>
-          </div>
-
-          <div className="bg-black/30 backdrop-blur-xs p-3 rounded-2xl border border-white/10 flex flex-col justify-between">
-            <span className="text-[11px] text-slate-400 font-bold">결석</span>
-            <span className={`text-xl sm:text-2xl font-black mt-1 ${stats.absentCount > 0 ? 'text-rose-400' : 'text-slate-300'}`}>
-              {stats.absentCount}<span className="text-xs text-slate-300 font-bold ml-1">회</span>
-            </span>
-          </div>
-        </div>
-
-        {/* 수업 날짜별 타임라인 칩 */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-300 font-bold">
-            <span>수업일자별 출결 기록</span>
-            <span className="text-[10.5px] text-slate-400">총 {stats.records.length}회</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {stats.records.map((r) => {
-              const isLate = r.status === 'LATE';
-              const isAbsent = r.status === 'ABSENT';
-
-              let chipBorder = 'border-white/10 bg-white/5 text-slate-200';
-              if (isLate) chipBorder = 'border-amber-400/60 bg-amber-500/20 text-amber-200 font-black shadow-xs shadow-amber-500/20';
-              if (isAbsent) chipBorder = 'border-rose-400/60 bg-rose-500/20 text-rose-200 font-black shadow-xs shadow-rose-500/20';
-
-              return (
-                <div
-                  key={r.id || r.date}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs whitespace-nowrap shrink-0 transition-all ${chipBorder}`}
-                >
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${r.dotColor}`} />
-                  <span className="font-bold">{r.dateShort}({r.dayOfWeek})</span>
-                  <span className="text-[11px]">{r.statusLabel}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 📢 경각심 메시지 & 부모님 리포트 연계 안내 */}
-        <div className="bg-white/10 backdrop-blur-xs rounded-2xl p-3 sm:p-3.5 border border-white/15 space-y-1">
-          <p className="text-xs sm:text-[13px] font-bold text-white leading-relaxed">
-            {stats.studentMessage}
-          </p>
-          <p className="text-[11px] text-slate-300 flex items-center gap-1 font-semibold">
-            <span>📱</span>
-            <span>이 출결 현황은 학부모님께 발송되는 일일 피드백 리포트에도 실시간으로 함께 공유됩니다.</span>
-          </p>
-        </div>
+        )}
       </div>
     );
   }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { parseEvaluationRecord, HOMEWORK_STATUS_OPTIONS, analyzeStudentLearningState } from '@/lib/evalUtils';
 import StudentDiagnosticCard from '@/components/StudentDiagnosticCard';
 
@@ -41,7 +41,16 @@ export default function StudentHomeworkTable({
   const DEFAULT_VISIBLE_COUNT = 6;
 
   // 🎯 뷰 모드: 'TABLE' (엑셀 표 뷰) | 'CARDS' (일자별 세로 카드 뷰)
+  // 학생 모바일 접속 시 자동으로 세로 카드 뷰 활성화 (PC는 엑셀 표 기본)
   const [viewMode, setViewMode] = useState('TABLE');
+  // 🔥 학생 카드 뷰에서 완료된 숙제는 숨기고 안 한 숙제만 보기 (기본: 학생 true, 선생님 false)
+  const [onlyIncomplete, setOnlyIncomplete] = useState(!isEditable);
+
+  useEffect(() => {
+    if (!isEditable && typeof window !== 'undefined' && window.innerWidth < 640) {
+      setViewMode('CARDS');
+    }
+  }, [isEditable]);
 
   // 📌 최근 진행 중인 교재만 필터링 여부 (기본 true)
   const [onlyActiveBooks, setOnlyActiveBooks] = useState(true);
@@ -369,6 +378,22 @@ export default function StudentHomeworkTable({
             </button>
           )}
 
+          {/* 1-B. 학생/카드 뷰: 안 한 숙제만 vs 완료 포함 전체 토글 */}
+          {viewMode === 'CARDS' && (
+            <button
+              type="button"
+              onClick={() => setOnlyIncomplete((prev) => !prev)}
+              className={`text-xs font-black px-2.5 py-1 rounded-xl border transition flex items-center gap-1 cursor-pointer ${
+                onlyIncomplete
+                  ? 'bg-amber-500 text-white border-amber-600 shadow-2xs'
+                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+              }`}
+              title="완료된 숙제를 숨기고 아직 남은 숙제만 표시합니다"
+            >
+              <span>{onlyIncomplete ? '🔥 안 한 숙제만' : '📋 완료 포함 전체'}</span>
+            </button>
+          )}
+
           {/* 2. 뷰 모드 전환 토글 (표 ↔ 카드) */}
           <div className="inline-flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs font-black">
             <button
@@ -626,11 +651,88 @@ export default function StudentHomeworkTable({
       )}
 
       {/* ========================================================= */}
-      {/* 2. 📋 일자별 과제 카드 뷰 (가로 스크롤 완전 제거 모바일/고3 특화) */}
+      {/* 2. 📋 일자별 과제 카드 뷰 (최신순 + 모바일 특화 + 완료 숙제 숨김 옵션) */}
       {/* ========================================================= */}
-      {viewMode === 'CARDS' && (
+      {viewMode === 'CARDS' && (() => {
+        const newestFirstRows = [...displayedRows].reverse();
+
+        // 🔥 최근 수업 중 아직 '완료'가 아닌 숙제만 모아보기
+        const pendingHomeworkItems = [];
+        newestFirstRows.forEach((row) => {
+          (row.rawHomeworkBooks || []).forEach((b) => {
+            if (!b.name || !b.name.trim() || !b.range || b.range === '-') return;
+            if (b.status !== '완료') {
+              pendingHomeworkItems.push({
+                evalId: row.id,
+                formattedDate: row.formattedDate,
+                bookName: b.name.trim(),
+                range: b.range,
+                status: b.status || '미체크',
+              });
+            }
+          });
+        });
+
+        // 안 한 숙제만 보기 모드일 때는 미완료 숙제가 있는 날짜만 표시 (단, 가장 최신 1개 수업은 진도/테스트 확인용으로 유지)
+        const cardRowsToRender = onlyIncomplete
+          ? newestFirstRows.filter((row, idx) => {
+              const hasPending = (row.rawHomeworkBooks || []).some(
+                (b) => b.name && b.name.trim() && b.range && b.range !== '-' && b.status !== '완료'
+              );
+              return hasPending || idx === 0;
+            })
+          : newestFirstRows;
+
+        return (
         <div className="space-y-3">
-          {displayedRows.map((row, idx) => {
+          {/* 🔥 학생용 맨 위 요약: 지금 해야 할 숙제 모아보기 */}
+          {!isEditable && (
+            pendingHomeworkItems.length > 0 ? (
+              <div className="bg-amber-50/90 border-2 border-amber-300 rounded-2xl p-3.5 space-y-2 shadow-2xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-black text-amber-950 flex items-center gap-1.5">
+                    <span>🔥</span>
+                    <span>지금 해야 할 숙제 ({pendingHomeworkItems.length}개)</span>
+                  </span>
+                  <span className="text-[11px] font-bold text-amber-800">완료된 숙제는 자동 숨김</span>
+                </div>
+                <div className="space-y-1.5">
+                  {pendingHomeworkItems.map((item, pIdx) => (
+                    <div
+                      key={`${item.evalId}_${item.bookName}_${pIdx}`}
+                      className="bg-white rounded-xl border border-amber-200 px-3 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-slate-900">
+                          {item.bookName}{' '}
+                          <span className="text-[11px] font-bold text-slate-400">· {item.formattedDate}</span>
+                        </div>
+                        <div className="text-xs font-semibold text-slate-600 break-keep mt-0.5">
+                          {item.range}
+                        </div>
+                      </div>
+                      <div className="shrink-0">{renderStatusBadge(item.status)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 text-xs font-black text-emerald-800 flex items-center justify-between gap-2">
+                <span>🎉 최근 부여된 숙제를 모두 완료했습니다!</span>
+                {onlyIncomplete && (
+                  <button
+                    type="button"
+                    onClick={() => setOnlyIncomplete(false)}
+                    className="text-[11px] bg-white border border-emerald-300 text-emerald-800 px-2.5 py-1 rounded-lg font-black cursor-pointer shrink-0"
+                  >
+                    완료 기록 보기
+                  </button>
+                )}
+              </div>
+            )
+          )}
+
+          {cardRowsToRender.map((row, idx) => {
             const canEditThisRow =
               isEditable &&
               Boolean(
@@ -639,9 +741,13 @@ export default function StudentHomeworkTable({
                     String(row.teacherId) === String(currentUserId) ||
                     (row.classId && ownedClassIdSet.has(String(row.classId))))
               );
-            const activeBooksInThisRow = (row.rawHomeworkBooks || []).filter(
+            const allBooksInThisRow = (row.rawHomeworkBooks || []).filter(
               (b) => b.name && b.name.trim() && b.range && b.range !== '-'
             );
+            const activeBooksInThisRow = onlyIncomplete
+              ? allBooksInThisRow.filter((b) => b.status !== '완료')
+              : allBooksInThisRow;
+            const hiddenCompletedCount = allBooksInThisRow.length - activeBooksInThisRow.length;
 
             return (
               <div
@@ -652,7 +758,8 @@ export default function StudentHomeworkTable({
                 <div className="flex justify-between items-start border-b border-slate-100 pb-2.5 gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-black text-slate-900 bg-slate-100 px-2.5 py-1 rounded-xl">
-                      📅 {row.formattedDate} ({row.rawDate})
+                      {idx === 0 ? '🆕 ' : '📅 '}
+                      {row.formattedDate} ({row.rawDate})
                     </span>
                     {row.className && (
                       <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
@@ -716,10 +823,16 @@ export default function StudentHomeworkTable({
                 {/* 당일 부여된 교재 과제 리스트 */}
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-black text-slate-500 block">
-                    📚 당일 부여된 과제 ({activeBooksInThisRow.length}개):
+                    {onlyIncomplete
+                      ? `📚 남은 과제 (${activeBooksInThisRow.length}개${hiddenCompletedCount > 0 ? ` · 완료 ${hiddenCompletedCount}개 숨김` : ''}):`
+                      : `📚 당일 부여된 과제 (${activeBooksInThisRow.length}개):`}
                   </span>
                   {activeBooksInThisRow.length === 0 ? (
-                    <p className="text-xs text-slate-400 italic py-1">부여된 과제가 없습니다.</p>
+                    <p className="text-xs text-emerald-700 font-bold py-1">
+                      {hiddenCompletedCount > 0
+                        ? `✅ 이 날 과제 ${hiddenCompletedCount}개를 모두 완료했습니다.`
+                        : '부여된 과제가 없습니다.'}
+                    </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {activeBooksInThisRow.map((b, bIdx) => (
@@ -728,11 +841,11 @@ export default function StudentHomeworkTable({
                           className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex justify-between items-center gap-2"
                         >
                           <div className="min-w-0">
-                            <span className="text-xs font-black text-slate-900 block truncate">
+                            <span className="text-xs font-black text-slate-900 block">
                               {b.name}
                             </span>
-                            <span className="text-[11px] text-slate-500 font-medium block truncate">
-                              범위: {b.range || '-'}
+                            <span className="text-xs text-slate-600 font-semibold block break-keep mt-0.5">
+                              {b.range || '-'}
                             </span>
                           </div>
 
@@ -778,7 +891,8 @@ export default function StudentHomeworkTable({
             );
           })}
         </div>
-      )}
+        );
+      })()}
 
       {/* 📜 이전 수업 과제 기록 더보기 / 접기 버튼 */}
       {hasMoreRows && (

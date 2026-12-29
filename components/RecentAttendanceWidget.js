@@ -37,37 +37,50 @@ export default function RecentAttendanceWidget({
       : 'bg-rose-500/25 text-rose-200 border border-rose-400/50 animate-pulse';
 
     return (
-      <div className={`px-4 py-3 rounded-2xl border shadow-sm transition-all ${cardTheme}`}>
-        {/* 심플 상단 요약 바 (터치 시 상세 펼치기/접기) */}
+      <div className={`p-4 rounded-2xl border shadow-sm transition-all ${cardTheme}`}>
+        {/* 2단 컴팩트 요약 카드 (시인성 강화 + 터치 시 날짜별 상세 펼치기/접기) */}
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          className="w-full text-left space-y-2.5 cursor-pointer"
         >
-          <div className="flex items-center gap-2 flex-wrap min-w-0">
-            <span className="text-sm font-black text-white flex items-center gap-1.5 whitespace-nowrap">
-              <span>⏰</span>
-              <span>최근 3주 출결</span>
-            </span>
-            <span className={`text-[11px] font-black px-2 py-0.5 rounded-full whitespace-nowrap ${badgeStyle}`}>
-              {isPerfect && `🔥 ${stats.onTimeRate}%`}
-              {isCaution && `⚠️ 지각 ${stats.lateCount}회`}
-              {isWarning && `🚨 지각 ${stats.lateCount}회`}
-            </span>
-            <span className="text-[11px] font-bold text-slate-300 whitespace-nowrap">
-              출석 <strong className="text-emerald-300">{stats.attendCount}</strong> · 지각{' '}
-              <strong className={stats.lateCount > 0 ? 'text-amber-300' : 'text-slate-200'}>
-                {stats.lateCount}
-              </strong>{' '}
-              · 결석{' '}
-              <strong className={stats.absentCount > 0 ? 'text-rose-300' : 'text-slate-200'}>
-                {stats.absentCount}
-              </strong>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <span className="text-sm sm:text-base font-black text-white flex items-center gap-1.5 whitespace-nowrap">
+                <span>⏰</span>
+                <span>최근 3주 출결</span>
+              </span>
+              <span className={`text-xs font-black px-2.5 py-0.5 rounded-full whitespace-nowrap ${badgeStyle}`}>
+                {isPerfect && `🔥 정시 ${stats.onTimeRate}%`}
+                {isCaution && `⚠️ 지각 ${stats.lateCount}회 주의`}
+                {isWarning && `🚨 지각 ${stats.lateCount}회 경고`}
+              </span>
+            </div>
+            <span className="text-xs font-bold text-slate-300 shrink-0 whitespace-nowrap">
+              {expanded ? '접기 ▲' : '상세 ▼'}
             </span>
           </div>
-          <span className="text-[11px] font-bold text-slate-300 shrink-0 whitespace-nowrap">
-            {expanded ? '접기 ▲' : '상세 ▼'}
-          </span>
+
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="bg-black/25 rounded-xl py-2 px-2 border border-white/10">
+              <div className="text-[11px] font-bold text-slate-300">정상 출석</div>
+              <div className="text-base font-black text-emerald-400 mt-0.5">
+                {stats.attendCount}<span className="text-xs text-slate-300 ml-0.5">회</span>
+              </div>
+            </div>
+            <div className="bg-black/25 rounded-xl py-2 px-2 border border-white/10">
+              <div className="text-[11px] font-bold text-slate-300">지각</div>
+              <div className={`text-base font-black mt-0.5 ${stats.lateCount > 0 ? 'text-amber-400' : 'text-slate-200'}`}>
+                {stats.lateCount}<span className="text-xs text-slate-300 ml-0.5">회</span>
+              </div>
+            </div>
+            <div className="bg-black/25 rounded-xl py-2 px-2 border border-white/10">
+              <div className="text-[11px] font-bold text-slate-300">결석</div>
+              <div className={`text-base font-black mt-0.5 ${stats.absentCount > 0 ? 'text-rose-400' : 'text-slate-200'}`}>
+                {stats.absentCount}<span className="text-xs text-slate-300 ml-0.5">회</span>
+              </div>
+            </div>
+          </div>
         </button>
 
         {/* 상세 펼침 영역 (날짜별 출결 칩 + 안내 멘트) */}

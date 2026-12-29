@@ -23,6 +23,9 @@ export default function StudentHomeworkTable({
   onStatusChange,
   onUpdateEvaluation,
   onDeleteEvaluation,
+  defaultViewMode = null,
+  defaultShowDailyCards = null,
+  defaultOnlyIncomplete = null,
 }) {
   const ownedClassIdSet = useMemo(
     () => new Set((ownedClassIds || []).map((cid) => String(cid))),
@@ -39,18 +42,22 @@ export default function StudentHomeworkTable({
   const DEFAULT_VISIBLE_COUNT = 6;
 
   // 🎯 뷰 모드: 'TABLE' (엑셀 표 뷰) | 'CARDS' (일자별 세로 카드 뷰)
-  // 학생 모바일 접속 시 자동으로 세로 카드 뷰 활성화 (PC는 엑셀 표 기본)
-  const [viewMode, setViewMode] = useState('TABLE');
+  // defaultViewMode가 지정되면 우선 적용, 미지정 시 학생 모바일 접속에서 자동 카드 뷰 활성화
+  const [viewMode, setViewMode] = useState(defaultViewMode || 'TABLE');
   // 🔥 학생 카드 뷰에서 완료된 숙제는 숨기고 안 한 숙제만 보기 (기본: 학생 true, 선생님 false)
-  const [onlyIncomplete, setOnlyIncomplete] = useState(!isEditable);
-  // 📅 학생 카드 뷰에서 아래 일자별 상세 카드는 기본 접힘 (눌러서 펼치기)
-  const [showDailyCards, setShowDailyCards] = useState(isEditable);
+  const [onlyIncomplete, setOnlyIncomplete] = useState(
+    defaultOnlyIncomplete !== null ? Boolean(defaultOnlyIncomplete) : !isEditable
+  );
+  // 📅 학생 카드 뷰에서 아래 일자별 상세 카드는 기본 접힘 (학부모 리포트 등은 defaultShowDailyCards=true)
+  const [showDailyCards, setShowDailyCards] = useState(
+    defaultShowDailyCards !== null ? Boolean(defaultShowDailyCards) : isEditable
+  );
 
   useEffect(() => {
-    if (!isEditable && typeof window !== 'undefined' && window.innerWidth < 640) {
+    if (!defaultViewMode && !isEditable && typeof window !== 'undefined' && window.innerWidth < 640) {
       setViewMode('CARDS');
     }
-  }, [isEditable]);
+  }, [defaultViewMode, isEditable]);
 
   // 📌 최근 진행 중인 교재만 필터링 여부 (기본 true)
   const [onlyActiveBooks, setOnlyActiveBooks] = useState(true);

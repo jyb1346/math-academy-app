@@ -274,8 +274,39 @@ export default function AssistantClinicPage() {
     setDetailWrongVariantDone(Boolean(booking.wrong_variant_done));
   };
 
-  // 예약 PATCH 공용 헬퍼
+  // 예약 PATCH 공용 헬퍼 (⚡ 0초 낙관적 업데이트: 누르자마자 화면 즉시 반영 + 실패 시 원복)
   const handlePatchBooking = async (bookingId, patchPayload) => {
+    let prevSnapshot = null;
+    setBookings((prev) => {
+      prevSnapshot = prev;
+      return prev.map((b) => {
+        if (b.id !== bookingId) return b;
+        const next = { ...b };
+        if (patchPayload.status !== undefined) {
+          next.status = patchPayload.status;
+          if (patchPayload.status === 'BOOKED') {
+            next.attended_at = null;
+            next.departed_at = null;
+          } else if (patchPayload.status === 'ABSENT') {
+            next.attended_at = null;
+            next.departed_at = null;
+          }
+        }
+        if (patchPayload.attended_at !== undefined) next.attended_at = patchPayload.attended_at;
+        if (patchPayload.departed_at !== undefined) next.departed_at = patchPayload.departed_at;
+        if (patchPayload.start_time !== undefined) next.start_time = patchPayload.start_time;
+        if (patchPayload.end_time !== undefined) next.end_time = patchPayload.end_time;
+        if (patchPayload.assistant_memo !== undefined) next.assistant_memo = patchPayload.assistant_memo;
+        if (patchPayload.purpose !== undefined) next.purpose = patchPayload.purpose;
+        if (patchPayload.test_score !== undefined) next.test_score = patchPayload.test_score;
+        if (patchPayload.test_note !== undefined) next.test_note = patchPayload.test_note;
+        if (patchPayload.wrong_variant_done !== undefined) {
+          next.wrong_variant_done = Boolean(patchPayload.wrong_variant_done);
+        }
+        return next;
+      });
+    });
+
     try {
       const res = await fetch(`/api/clinic/bookings/${bookingId}`, {
         method: 'PATCH',
@@ -311,6 +342,7 @@ export default function AssistantClinicPage() {
       );
       return true;
     } catch (err) {
+      if (prevSnapshot) setBookings(prevSnapshot);
       alert(`처리 실패: ${err.message}`);
       return false;
     }

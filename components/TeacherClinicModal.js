@@ -61,8 +61,8 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
 
   // 뷰 모드 (타임테이블 뷰 vs 명단 테이블 뷰)
   const [viewMode, setViewMode] = useState('TIMELINE'); // 'TIMELINE' | 'LIST'
-  // 공용 클리닉 학생 필터: 전체 학생 vs 내 담당 학생만
-  const [studentScopeFilter, setStudentScopeFilter] = useState('ALL'); // 'ALL' | 'MINE'
+  // 공용 클리닉 학생 필터: 기본값은 내 담당 학생만 (원하면 전체 학생으로 전환 가능)
+  const [studentScopeFilter, setStudentScopeFilter] = useState('MINE'); // 'MINE' | 'ALL'
   // 개설자 필터: 기본은 본인 클리닉만 표시 (원장/관리자는 전체 선생님 클리닉 토글 가능)
   const [scheduleOwnerFilter, setScheduleOwnerFilter] = useState('MINE'); // 'MINE' | 'ALL'
   const cacheKey = `clinic_schedules_teacher_${user?.id || 'anon'}`;
@@ -384,6 +384,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     () => new Set((myRosterSummary.rows || []).map((r) => String(r.student.id))),
     [myRosterSummary.rows]
   );
+  const effectiveStudentScope = myRosterSummary.totalCount > 0 ? studentScopeFilter : 'ALL';
 
   // 공용(학원 전체) 상시 일정 여부 및 권한 헬퍼
   const isSharedPublicSchedule = Boolean(
@@ -568,7 +569,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     const attendedBookings = (currentSchedule.bookings || []).filter(
       (b) =>
         b.status === 'ATTENDED' &&
-        (studentScopeFilter !== 'MINE' || myStudentIdSet.has(String(b.student_id)))
+        (effectiveStudentScope !== 'MINE' || myStudentIdSet.has(String(b.student_id)))
     );
 
     const studentMap = {};
@@ -692,7 +693,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
     departedList.sort((a, b) => (a.studentName || '').localeCompare(b.studentName || '', 'ko'));
 
     return { activeList, departedList };
-  }, [currentSchedule, liveNow, studentScopeFilter, myStudentIdSet]);
+  }, [currentSchedule, liveNow, effectiveStudentScope, myStudentIdSet]);
 
   // 지난주(또는 가장 최근 주) 시간표 그대로 복사
   const handleCopyPreviousWeek = () => {
@@ -1892,25 +1893,25 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                             <div className="flex items-center bg-indigo-50/80 p-0.5 rounded-xl text-xs font-black border border-indigo-200/80">
                               <button
                                 type="button"
-                                onClick={() => setStudentScopeFilter('ALL')}
-                                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
-                                  studentScopeFilter === 'ALL'
-                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                    : 'text-indigo-800 hover:text-indigo-950'
-                                }`}
-                              >
-                                🏫 전체 학생
-                              </button>
-                              <button
-                                type="button"
                                 onClick={() => setStudentScopeFilter('MINE')}
                                 className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
-                                  studentScopeFilter === 'MINE'
+                                  effectiveStudentScope === 'MINE'
                                     ? 'bg-indigo-600 text-white shadow-xs'
                                     : 'text-indigo-800 hover:text-indigo-950'
                                 }`}
                               >
                                 👤 내 담당 학생만
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setStudentScopeFilter('ALL')}
+                                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                                  effectiveStudentScope === 'ALL'
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'text-indigo-800 hover:text-indigo-950'
+                                }`}
+                              >
+                                🏫 전체 학생
                               </button>
                             </div>
                           )}
@@ -2398,9 +2399,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                             const isTodaySchedule = currentSchedule.date === todayStr;
                             const isCurrentSlot = isTodaySchedule && curMins >= interval.startMins && curMins < interval.endMins;
 
-                            // 👤 전체 학생 vs 내 담당 학생만 필터 적용
+                            // 👤 내 담당 학생만(기본) vs 전체 학생 필터 적용
                             const scopedBookings = (interval.bookings || []).filter(
-                              (b) => studentScopeFilter !== 'MINE' || myStudentIdSet.has(String(b.student_id))
+                              (b) => effectiveStudentScope !== 'MINE' || myStudentIdSet.has(String(b.student_id))
                             );
 
                             // 🎯 학생 카드 정렬: 이번 타임 등원(시작) 학생 우선 -> 재실 학습 중 학생 -> 귀가(종료) 학생 순
@@ -2457,7 +2458,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                         : 'bg-slate-100 text-slate-400'
                                     }`}
                                   >
-                                    {studentScopeFilter === 'MINE' ? '내 담당 등원' : '등원 예정'}: {sortedBookings.length}명
+                                    {effectiveStudentScope === 'MINE' ? '내 담당 등원' : '등원 예정'}: {sortedBookings.length}명
                                   </span>
                                 </div>
 
@@ -2589,13 +2590,13 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                   const listRows = (currentSchedule.bookings || []).filter(
                                     (b) =>
                                       b.status !== 'CANCELLED' &&
-                                      (studentScopeFilter !== 'MINE' || myStudentIdSet.has(String(b.student_id)))
+                                      (effectiveStudentScope !== 'MINE' || myStudentIdSet.has(String(b.student_id)))
                                   );
                                   if (listRows.length === 0) {
                                     return (
                                       <tr>
                                         <td colSpan={5} className="p-8 text-center text-slate-400 font-bold">
-                                          {studentScopeFilter === 'MINE'
+                                          {effectiveStudentScope === 'MINE'
                                             ? '오늘 예약된 내 담당 학생이 없습니다.'
                                             : '아직 신청한 학생이 없습니다.'}
                                         </td>

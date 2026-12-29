@@ -236,6 +236,8 @@ export async function GET(req) {
         assistant_memo_at: meta.assistant_memo_at,
         purpose: meta.purpose,
         is_main: meta.is_main,
+        one_time_moved: meta.one_time_moved,
+        moved_from_date: meta.moved_from_date,
         test_score: meta.test_score,
         test_note: meta.test_note,
         wrong_variant_done: meta.wrong_variant_done,

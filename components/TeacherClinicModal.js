@@ -433,7 +433,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
           studentId: editingRegularStudent.student.id,
           weekday: Number(editingRegularStudent.weekday),
           startTime: editingRegularStudent.startTime,
-          purpose: 'TEST',
+          purpose: editingRegularStudent.purpose || 'TEST',
         }),
       });
       const data = await res.json();
@@ -1696,31 +1696,52 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   </div>
                   )}
 
-                  {/* 🔄 학생 고정 클리닉 시간 변경 요청 승인 배너 */}
+                  {/* 🔄 학생 고정 클리닉 변경 / 이번 주 1회 이동 요청 승인 배너 */}
                   {pendingRegularRequests.length > 0 && (
                     <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 space-y-2.5">
                       <div className="text-xs sm:text-sm font-black text-amber-950 flex items-center gap-1.5">
                         <span>🔄</span>
-                        <span>고정 클리닉 시간 변경 요청 ({pendingRegularRequests.length}건)</span>
+                        <span>클리닉 변경 · 이번 주 1회 이동 요청 ({pendingRegularRequests.length}건)</span>
                       </div>
                       <div className="space-y-2">
                         {pendingRegularRequests.map((reqItem) => {
-                          const curText = reqItem.current
-                            ? `${WEEKDAY_LABELS_KO[Number(reqItem.current.weekday)]}요일 ${reqItem.current.startTime}`
+                          const isOneTime = reqItem.requestType === 'ONE_TIME';
+                          const curText = isOneTime
+                            ? reqItem.fromDate
+                              ? `${formatDateWithDayKo(reqItem.fromDate)} ${reqItem.fromStartTime || ''}`
+                              : reqItem.current
+                              ? `매주 ${WEEKDAY_LABELS_KO[Number(reqItem.current.weekday)]}요일 ${reqItem.current.startTime}`
+                              : '고정 예약'
+                            : reqItem.current
+                            ? `매주 ${WEEKDAY_LABELS_KO[Number(reqItem.current.weekday)]}요일 ${reqItem.current.startTime}`
                             : '미등록';
-                          const nextText = reqItem.requested
-                            ? `${WEEKDAY_LABELS_KO[Number(reqItem.requested.weekday)]}요일 ${reqItem.requested.startTime} (${getClinicPurposeInfo(reqItem.requested.purpose).label})`
+                          const nextText = isOneTime
+                            ? `${formatDateWithDayKo(reqItem.toDate)} ${reqItem.toStartTime} (이번 주 1회만 이동 · 다음 주 유지)`
+                            : reqItem.requested
+                            ? `매주 ${WEEKDAY_LABELS_KO[Number(reqItem.requested.weekday)]}요일 ${reqItem.requested.startTime} (${getClinicPurposeInfo(reqItem.requested.purpose).label})`
                             : '';
                           return (
                             <div
                               key={reqItem.studentId}
                               className="bg-white rounded-xl border border-amber-200 p-3 flex flex-wrap items-center justify-between gap-2"
                             >
-                              <div className="text-xs space-y-0.5">
-                                <div className="font-black text-slate-900">
-                                  👤 {reqItem.studentName} 학생 ·{' '}
-                                  <span className="text-slate-500">{curText}</span> →{' '}
-                                  <span className="text-indigo-700">{nextText}</span>
+                              <div className="text-xs space-y-1">
+                                <div className="font-black text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded-full font-black ${
+                                      isOneTime
+                                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                        : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                    }`}
+                                  >
+                                    {isOneTime ? '📅 이번 주 1회 이동' : '🔁 매주 고정 변경'}
+                                  </span>
+                                  <span>👤 {reqItem.studentName} 학생 ·</span>
+                                  <span className="text-slate-500">{curText}</span>
+                                  <span>→</span>
+                                  <span className={isOneTime ? 'text-emerald-700' : 'text-indigo-700'}>
+                                    {nextText}
+                                  </span>
                                 </div>
                                 <div className="text-slate-600 font-semibold">사유: {reqItem.reason}</div>
                               </div>
@@ -2519,7 +2540,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                           })()}
                                           {b.is_main && (
                                             <span className="text-[9.5px] px-1 py-0.5 rounded bg-indigo-50 text-indigo-700 font-black">
-                                              고정
+                                              {b.one_time_moved ? '1회이동' : '고정'}
                                             </span>
                                           )}
                                           <span className="text-[10px] text-slate-400 font-normal">
@@ -2812,13 +2833,26 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                 </div>
               </div>
 
-              {/* 인라인 고정 시간 수정 박스 */}
+              {/* 인라인 고정 시간/목적 수정 박스 */}
               {editingRegularStudent && (
                 <div className="bg-indigo-50 border-2 border-indigo-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs font-black text-indigo-950">
-                    ⭐ [{editingRegularStudent.student.name}] 고정 클리닉 설정 (📝 테스트):
+                    ⭐ [{editingRegularStudent.student.name}] 고정 클리닉 설정:
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
+                    <select
+                      value={editingRegularStudent.purpose || 'TEST'}
+                      onChange={(e) =>
+                        setEditingRegularStudent((prev) => ({ ...prev, purpose: e.target.value }))
+                      }
+                      className="bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-xs font-black"
+                    >
+                      {CLINIC_PURPOSE_LIST.map((p) => (
+                        <option key={p.code} value={p.code}>
+                          {p.emoji} {p.label}
+                        </option>
+                      ))}
+                    </select>
                     <select
                       value={editingRegularStudent.weekday}
                       onChange={(e) =>
@@ -2922,6 +2956,14 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                         <span className="text-xs font-black text-slate-900">
                                           👤 {row.student.name}
                                         </span>
+                                        {(() => {
+                                          const pInfo = getClinicPurposeInfo(row.regular.purpose);
+                                          return (
+                                            <span className={`text-[10px] px-1.5 py-0.5 rounded border font-black ${pInfo.badgeClass}`}>
+                                              {pInfo.emoji} {pInfo.label}
+                                            </span>
+                                          );
+                                        })()}
                                         {row.classNames.length > 0 && (
                                           <span className="text-[10.5px] text-slate-400 font-semibold">
                                             ({row.classNames.join(', ')})
@@ -2954,6 +2996,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                             student: row.student,
                                             weekday: Number(row.regular.weekday),
                                             startTime: row.regular.startTime,
+                                            purpose: row.regular.purpose || 'TEST',
                                           })
                                         }
                                         className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-black cursor-pointer"
@@ -3038,7 +3081,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   <thead>
                     <tr className="bg-slate-50 text-slate-500 font-black border-b border-slate-200">
                       <th className="p-3">학생 / 반</th>
-                      <th className="p-3">매주 고정 클리닉 (📝 테스트)</th>
+                      <th className="p-3">매주 고정 클리닉</th>
                       <th className="p-3">향후 추가 방문</th>
                       <th className="p-3 text-right">관리</th>
                     </tr>
@@ -3061,9 +3104,17 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                           </td>
                           <td className="p-3">
                             {row.hasRegular ? (
-                              <span className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-900 border border-indigo-200 px-2.5 py-1 rounded-lg font-black">
+                              <span className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-900 border border-indigo-200 px-2.5 py-1 rounded-lg font-black flex-wrap">
                                 <span>⭐ 매주 {WEEKDAY_LABELS_KO[Number(row.regular.weekday)]}요일</span>
                                 <span className="font-mono">{row.regular.startTime} 도착</span>
+                                {(() => {
+                                  const pInfo = getClinicPurposeInfo(row.regular.purpose);
+                                  return (
+                                    <span className={`text-[10px] px-1.5 py-0.5 rounded border font-black ${pInfo.badgeClass}`}>
+                                      {pInfo.emoji} {pInfo.label}
+                                    </span>
+                                  );
+                                })()}
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg font-black">
@@ -3099,6 +3150,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                                   student: row.student,
                                   weekday: row.hasRegular ? Number(row.regular.weekday) : 0,
                                   startTime: row.hasRegular ? row.regular.startTime : '16:00',
+                                  purpose: row.hasRegular ? row.regular.purpose || 'TEST' : 'TEST',
                                 })
                               }
                               className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black cursor-pointer"

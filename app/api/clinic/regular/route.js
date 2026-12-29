@@ -13,6 +13,8 @@ import {
   getClinicPurposeInfo,
   computeArrivalEndTime,
   getWeekdayIndexFromDate,
+  getWeekRange,
+  formatDateWithDayKo,
   WEEKDAY_LABELS_KO,
   parseBookingMeta,
   mergeBookingMeta,
@@ -235,7 +237,7 @@ export async function POST(req) {
       const nextRegular = {
         weekday: wd,
         startTime: String(startTime).trim(),
-        purpose: 'TEST', // 메인 고정 클리닉은 무조건 테스트 고정
+        purpose: normalizeClinicPurpose(purpose || 'TEST'),
         updated_at: nowIso,
         setBy: user.name || '학생',
       };
@@ -260,15 +262,17 @@ export async function POST(req) {
         return NextResponse.json({ error: '변경 사유를 입력해 주세요.' }, { status: 400 });
       }
 
+      const purposeCode = normalizeClinicPurpose(purpose || store.clinicRegulars?.[targetStudentId]?.purpose || 'TEST');
       const studentMeta = await getStudentMeta(db, targetStudentId);
       const reqItem = {
         studentId: targetStudentId,
         studentName: studentMeta.name,
+        requestType: 'PERMANENT',
         current: store.clinicRegulars?.[targetStudentId] || null,
         requested: {
           weekday: wd,
           startTime: String(startTime).trim(),
-          purpose: 'TEST',
+          purpose: purposeCode,
         },
         reason: String(reason).trim(),
         status: 'PENDING',
@@ -280,10 +284,105 @@ export async function POST(req) {
       // 담당 선생님께 푸시 알림
       if (studentMeta.teacher_ids.length > 0) {
         const dayLabel = WEEKDAY_LABELS_KO[wd] || '';
-        const pInfo = getClinicPurposeInfo(purpose);
+        const pInfo = getClinicPurposeInfo(purposeCode);
         sendPushToUsers(req, studentMeta.teacher_ids, {
           title: `🔄 [클리닉 고정시간 변경 요청] ${studentMeta.name} 학생`,
           message: `${dayLabel}요일 ${startTime} (${pInfo.label}) 변경 요청 · 사유: ${reqItem.reason}`,
+          url: '/teacher/dashboard',
+        }).catch(() => {});
+      }
+
+      return NextResponse.json({ ok: true, pendingRequest: reqItem });
+    }
+
+    // 2-B. 학생 '이번 주만 하루 이동 (1회 변경)' 요청 (담당 선생님 승인 후 이동, 다음 주는 원래 고정 유지)
+    if (action === 'REQUEST_ONE_TIME_MOVE') {
+      if (user.role !== 'STUDENT' && user.role !== 'KIOSK') {
+        return NextResponse.json({ error: '학생만 1회 이동 요청을 보낼 수 있습니다.' }, { status: 403 });
+      }
+      const { toScheduleId, toStartTime } = body;
+      const cleanStart = String(toStartTime || startTime || '').trim();
+      if (!toScheduleId || !cleanStart) {
+        return NextResponse.json({ error: '이동할 날짜와 도착 시간을 선택해 주세요.' }, { status: 400 });
+      }
+      if (!String(reason || '').trim()) {
+        return NextResponse.json({ error: '이동 사유를 입력해 주세요.' }, { status: 400 });
+      }
+      const existingReg = store.clinicRegulars?.[targetStudentId];
+      if (!existingReg) {
+        return NextResponse.json({ error: '먼저 매주 고정 클리닉을 등록해 주세요.' }, { status: 400 });
+      }
+
+      const { data: toSchedRaw } = await db
+        .from('clinic_schedules')
+        .select('*')
+        .eq('id', toScheduleId)
+        .maybeSingle();
+      if (!toSchedRaw || !toSchedRaw.is_active) {
+        return NextResponse.json({ error: '선택한 날짜의 클리닉 일정이 마감되었거나 존재하지 않습니다.' }, { status: 404 });
+      }
+      const toSched = normalizeClinicSchedule(toSchedRaw);
+      const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
+      const startMins = timeToMinutes(cleanStart);
+      if (startMins < timeToMinutes(toSched.start_time) || startMins >= timeToMinutes(toSched.end_time)) {
+        return NextResponse.json(
+          { error: `운영 시간(${toSched.start_time}~${toSched.end_time}) 내의 도착 시간을 선택해 주세요.` },
+          { status: 400 }
+        );
+      }
+      if (toSched.date === todayStr && startMins < timeToMinutes(currentTimeStr)) {
+        return NextResponse.json(
+          { error: '이미 지나간 시간으로는 이동 요청할 수 없습니다.' },
+          { status: 400 }
+        );
+      }
+
+      // 같은 주(월~일)의 기존 미출석 고정(is_main) 예약 찾기
+      const { weekStart, weekEnd } = getWeekRange(toSched.date);
+      const { data: weekScheds } = await db
+        .from('clinic_schedules')
+        .select('id, date')
+        .gte('date', weekStart)
+        .lte('date', weekEnd);
+      const weekSchedMap = new Map((weekScheds || []).map((s) => [s.id, s.date]));
+      const weekSchedIds = (weekScheds || []).map((s) => s.id);
+
+      let fromBooking = null;
+      if (weekSchedIds.length > 0) {
+        const { data: myWeekBookings } = await db
+          .from('clinic_bookings')
+          .select('*')
+          .in('schedule_id', weekSchedIds)
+          .eq('student_id', targetStudentId)
+          .eq('status', 'BOOKED');
+        fromBooking = (myWeekBookings || []).find((b) => parseBookingMeta(b).is_main) || null;
+      }
+
+      const purposeCode = normalizeClinicPurpose(existingReg.purpose || 'TEST');
+      const studentMeta = await getStudentMeta(db, targetStudentId);
+      const reqItem = {
+        studentId: targetStudentId,
+        studentName: studentMeta.name,
+        requestType: 'ONE_TIME',
+        fromBookingId: fromBooking?.id || null,
+        fromDate: fromBooking ? weekSchedMap.get(fromBooking.schedule_id) || null : null,
+        fromStartTime: fromBooking?.start_time || existingReg.startTime,
+        toScheduleId: toSched.id,
+        toDate: toSched.date,
+        toStartTime: cleanStart,
+        purpose: purposeCode,
+        current: existingReg,
+        reason: String(reason).trim(),
+        status: 'PENDING',
+        created_at: nowIso,
+      };
+      store.clinicRegularRequests[targetStudentId] = reqItem;
+      await saveScoreStore(db, store);
+
+      if (studentMeta.teacher_ids.length > 0) {
+        sendPushToUsers(req, studentMeta.teacher_ids, {
+          title: `📅 [이번 주 클리닉 1회 이동 요청] ${studentMeta.name} 학생`,
+          message: `${formatDateWithDayKo(toSched.date)} ${cleanStart}으로 1회 이동 요청 · 사유: ${reqItem.reason}`,
           url: '/teacher/dashboard',
         }).catch(() => {});
       }
@@ -314,7 +413,7 @@ export async function POST(req) {
       const nextRegular = {
         weekday: wd,
         startTime: String(startTime).trim(),
-        purpose: 'TEST',
+        purpose: normalizeClinicPurpose(purpose || store.clinicRegulars?.[targetStudentId]?.purpose || 'TEST'),
         updated_at: nowIso,
         setBy: user.name || '선생님',
       };
@@ -340,13 +439,82 @@ export async function POST(req) {
 
     if (action === 'APPROVE') {
       const pending = store.clinicRegularRequests?.[targetStudentId];
-      if (!pending || !pending.requested) {
+      if (!pending) {
+        return NextResponse.json({ error: '대기 중인 변경 요청이 없습니다.' }, { status: 404 });
+      }
+
+      // 📅 이번 주만 1회 이동 승인 (고정 요일 설정은 그대로 두고 이번 주 예약만 이동!)
+      if (pending.requestType === 'ONE_TIME') {
+        const { data: toSchedRaw } = await db
+          .from('clinic_schedules')
+          .select('*')
+          .eq('id', pending.toScheduleId)
+          .maybeSingle();
+        if (!toSchedRaw) {
+          return NextResponse.json({ error: '이동 대상 클리닉 일정을 찾을 수 없습니다.' }, { status: 404 });
+        }
+        const toSched = normalizeClinicSchedule(toSchedRaw);
+
+        // 기존 이번 주 미출석 고정 예약 제거
+        if (pending.fromBookingId) {
+          await db
+            .from('clinic_bookings')
+            .delete()
+            .eq('id', pending.fromBookingId)
+            .eq('status', 'BOOKED');
+        }
+
+        // 이동할 날짜에 1회 이동 예약 삽입 (이미 같은 시각 예약이 있으면 중복 방지)
+        const { data: existingTarget } = await db
+          .from('clinic_bookings')
+          .select('id')
+          .eq('schedule_id', toSched.id)
+          .eq('student_id', targetStudentId)
+          .eq('start_time', pending.toStartTime)
+          .neq('status', 'CANCELLED');
+
+        if (!existingTarget || existingTarget.length === 0) {
+          const purposeCode = normalizeClinicPurpose(pending.purpose || 'TEST');
+          const purposeInfo = getClinicPurposeInfo(purposeCode);
+          await db.from('clinic_bookings').insert([
+            {
+              schedule_id: toSched.id,
+              student_id: targetStudentId,
+              start_time: pending.toStartTime,
+              end_time: computeArrivalEndTime(pending.toStartTime, toSched.end_time),
+              status: 'BOOKED',
+              subject: purposeInfo.label,
+              memo: mergeBookingMeta(null, {
+                purpose: purposeCode,
+                is_main: true,
+                one_time_moved: true,
+                moved_from_date: pending.fromDate || null,
+              }),
+            },
+          ]);
+        }
+
+        delete store.clinicRegularRequests[targetStudentId];
+        await saveScoreStore(db, store, {
+          deletedClinicRegularRequestIds: [targetStudentId],
+        });
+
+        sendPushToUsers(req, [targetStudentId], {
+          title: '✅ [품수학] 이번 주 클리닉 1회 이동 승인!',
+          message: `${formatDateWithDayKo(toSched.date)} ${pending.toStartTime}으로 이동되었습니다. (다음 주는 원래 고정 요일 유지)`,
+          url: '/student/dashboard',
+        }).catch(() => {});
+
+        return NextResponse.json({ ok: true, movedOneTime: true });
+      }
+
+      if (!pending.requested) {
         return NextResponse.json({ error: '대기 중인 변경 요청이 없습니다.' }, { status: 404 });
       }
       const nextRegular = {
         weekday: Number(pending.requested.weekday),
         startTime: pending.requested.startTime,
-        purpose: 'TEST',
+        purpose: normalizeClinicPurpose(pending.requested.purpose || 'TEST'),
         updated_at: nowIso,
         setBy: user.name || '선생님',
       };

@@ -31,11 +31,16 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  // ⭐ 고정 클리닉 최초 등록 / 변경 요청 폼 상태 (고정은 무조건 TEST)
+  // ⭐ 고정 클리닉 최초 등록 / 영구 변경 / 이번 주 1회 이동 폼 상태
   const [regWeekday, setRegWeekday] = useState(0); // 0=월 .. 6=일
   const [regStartTime, setRegStartTime] = useState('16:00');
+  const [regPurpose, setRegPurpose] = useState('TEST'); // 'TEST' | 'SUPPLEMENT'
   const [showChangeRequestForm, setShowChangeRequestForm] = useState(false);
   const [changeReason, setChangeReason] = useState('');
+  const [showOneTimeMoveForm, setShowOneTimeMoveForm] = useState(false);
+  const [moveScheduleId, setMoveScheduleId] = useState('');
+  const [moveStartTime, setMoveStartTime] = useState('');
+  const [moveReason, setMoveReason] = useState('');
 
   // ➕ 추가 방문 신청 상태 (요일 + 도착시간 1개 + 방문 목적)
   const [selectedScheduleId, setSelectedScheduleId] = useState(initialScheduleId || '');
@@ -139,13 +144,14 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     return regularTimeOptions[0] || '';
   }, [regularTimeOptions, regStartTime]);
 
-  // 1) ⭐ 최초 고정 클리닉 등록 (무조건 📝 테스트 고정)
+  // 1) ⭐ 최초 고정 클리닉 등록 (📝 테스트 또는 📚 보충·질문 선택)
   const handleSetInitialRegular = async () => {
     if (!effectiveRegStartTime) return alert('도착 시간을 선택해 주세요.');
     const dayLabel = WEEKDAY_LABELS_KO[regWeekday];
+    const pInfo = getClinicPurposeInfo(regPurpose);
     if (
       !confirm(
-        `매주 ${dayLabel}요일 ${effectiveRegStartTime} (📝 테스트)으로\n고정 클리닉 시간을 등록하시겠습니까?\n\n※ 한번 등록하면 매주 이 시간으로 유지되며, 변경 시 담당 선생님 확인이 필요합니다.`
+        `매주 ${dayLabel}요일 ${effectiveRegStartTime} (${pInfo.emoji} ${pInfo.label})으로\n고정 클리닉 시간을 등록하시겠습니까?\n\n※ 한번 등록하면 매주 이 시간으로 유지되며, 변경 시 담당 선생님 확인이 필요합니다.`
       )
     ) {
       return;
@@ -160,13 +166,13 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
           action: 'SET_INITIAL',
           weekday: regWeekday,
           startTime: effectiveRegStartTime,
-          purpose: 'TEST',
+          purpose: regPurpose,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '등록 실패');
 
-      alert(`🎉 매주 ${dayLabel}요일 ${effectiveRegStartTime} (📝 테스트)으로 고정 등록되었습니다!`);
+      alert(`🎉 매주 ${dayLabel}요일 ${effectiveRegStartTime} (${pInfo.emoji} ${pInfo.label})으로 고정 등록되었습니다!`);
       await fetchSchedules(false);
       if (onBookingUpdated) onBookingUpdated();
     } catch (err) {
@@ -176,7 +182,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     }
   };
 
-  // 2) 🔄 고정 클리닉 변경 요청 (담당 선생님 승인 필요)
+  // 2) 🔁 매주 고정 클리닉 영구 변경 요청 (담당 선생님 승인 필요)
   const handleRequestRegularChange = async () => {
     if (!effectiveRegStartTime) return alert('변경할 도착 시간을 선택해 주세요.');
     if (!changeReason.trim()) return alert('변경 사유를 입력해 주세요.');
@@ -190,16 +196,48 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
           action: 'REQUEST_CHANGE',
           weekday: regWeekday,
           startTime: effectiveRegStartTime,
-          purpose: 'TEST',
+          purpose: regPurpose,
           reason: changeReason.trim(),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '요청 실패');
 
-      alert('📩 담당 선생님께 고정 시간 변경 요청을 보냈습니다. 확인 후 반영됩니다!');
+      alert('📩 담당 선생님께 매주 고정 시간 변경 요청을 보냈습니다. 확인 후 반영됩니다!');
       setShowChangeRequestForm(false);
       setChangeReason('');
+      await fetchSchedules(false);
+    } catch (err) {
+      alert(`요청 실패: ${err.message}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // 2-A) 📅 이번 주만 하루 이동 (1회 변경) 요청 — 담당 선생님 승인 후 이동
+  const handleRequestOneTimeMove = async () => {
+    if (!moveScheduleId || !moveStartTime) return alert('이동할 날짜와 도착 시간을 선택해 주세요.');
+    if (!moveReason.trim()) return alert('이동 사유를 입력해 주세요.');
+
+    try {
+      setSubmitting(true);
+      const res = await fetch('/api/clinic/regular', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REQUEST_ONE_TIME_MOVE',
+          toScheduleId: moveScheduleId,
+          toStartTime: moveStartTime,
+          reason: moveReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '요청 실패');
+
+      alert('📩 담당 선생님께 이번 주 1회 이동 요청을 보냈습니다. 승인되면 이번 주 예약만 자동 이동됩니다!');
+      setShowOneTimeMoveForm(false);
+      setMoveStartTime('');
+      setMoveReason('');
       await fetchSchedules(false);
     } catch (err) {
       alert(`요청 실패: ${err.message}`);
@@ -265,9 +303,24 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
     if (regularClinic) {
       setRegWeekday(Number(regularClinic.weekday) || 0);
       setRegStartTime(regularClinic.startTime || '16:00');
+      setRegPurpose(regularClinic.purpose || 'TEST');
     }
+    setShowOneTimeMoveForm(false);
     setShowChangeRequestForm(true);
   };
+
+  const openOneTimeMoveForm = () => {
+    setShowChangeRequestForm(false);
+    setMoveScheduleId(schedules[0]?.id || '');
+    setMoveStartTime('');
+    setMoveReason('');
+    setShowOneTimeMoveForm(true);
+  };
+
+  const moveTargetSchedule = useMemo(() => {
+    if (!moveScheduleId) return schedules[0] || null;
+    return schedules.find((s) => s.id === moveScheduleId) || schedules[0] || null;
+  }, [schedules, moveScheduleId]);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
@@ -309,18 +362,27 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                     <span>⭐</span>
                     <span>나의 매주 고정 클리닉 (주 1회)</span>
                   </h3>
-                  {regularClinic && !showChangeRequestForm && (
-                    <button
-                      type="button"
-                      onClick={openChangeForm}
-                      className="text-xs font-black px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition cursor-pointer"
-                    >
-                      🔄 고정 시간 변경 요청
-                    </button>
+                  {regularClinic && !showChangeRequestForm && !showOneTimeMoveForm && (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={openOneTimeMoveForm}
+                        className="text-xs font-black px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition cursor-pointer"
+                      >
+                        📅 이번 주만 하루 이동
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openChangeForm}
+                        className="text-xs font-black px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition cursor-pointer"
+                      >
+                        🔁 매주 고정 변경 요청
+                      </button>
+                    </div>
                   )}
                 </div>
 
-                {regularClinic && !showChangeRequestForm ? (
+                {regularClinic && !showChangeRequestForm && !showOneTimeMoveForm ? (
                   <div className="space-y-2.5">
                     <div className="bg-white rounded-2xl border border-indigo-200 p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
                       <div className="flex items-center gap-2.5 flex-wrap">
@@ -345,35 +407,180 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
 
                     {pendingRegularRequest && (
                       <div className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 text-xs font-bold text-amber-900 space-y-1">
-                        <div className="font-black">
-                          ⏳ 고정 시간 변경 요청 확인 중 (담당 선생님 승인 대기)
-                        </div>
-                        <div>
-                          요청 시간: 매주 {WEEKDAY_LABELS_KO[Number(pendingRegularRequest.requested?.weekday)]}요일{' '}
-                          {pendingRegularRequest.requested?.startTime} (
-                          {getClinicPurposeInfo(pendingRegularRequest.requested?.purpose).label}) · 사유:{' '}
-                          {pendingRegularRequest.reason}
-                        </div>
+                        {pendingRegularRequest.requestType === 'ONE_TIME' ? (
+                          <>
+                            <div className="font-black">
+                              📅 이번 주 1회 이동 요청 확인 중 (담당 선생님 승인 대기)
+                            </div>
+                            <div>
+                              희망 이동: {formatDateWithDayKo(pendingRegularRequest.toDate)}{' '}
+                              {pendingRegularRequest.toStartTime} 도착 (다음 주는 원래 고정 요일 유지) · 사유:{' '}
+                              {pendingRegularRequest.reason}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="font-black">
+                              ⏳ 매주 고정 시간 변경 요청 확인 중 (담당 선생님 승인 대기)
+                            </div>
+                            <div>
+                              요청 시간: 매주 {WEEKDAY_LABELS_KO[Number(pendingRegularRequest.requested?.weekday)]}요일{' '}
+                              {pendingRegularRequest.requested?.startTime} (
+                              {getClinicPurposeInfo(pendingRegularRequest.requested?.purpose).label}) · 사유:{' '}
+                              {pendingRegularRequest.reason}
+                            </div>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
-                ) : (
-                  /* 최초 고정 등록 또는 변경 요청 폼 (무조건 📝 테스트 고정) */
-                  <div className="bg-white rounded-2xl border border-indigo-200 p-4 space-y-4">
+                ) : regularClinic && showOneTimeMoveForm ? (
+                  /* 📅 이번 주만 하루 이동 (1회 변경) 요청 폼 */
+                  <div className="bg-white rounded-2xl border-2 border-emerald-200 p-4 space-y-4">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <p className="text-xs font-bold text-slate-600">
-                        {regularClinic
-                          ? '변경을 원하는 새 요일·도착 시간과 사유를 입력하면 담당 선생님 확인 후 변경됩니다.'
-                          : '매주 테스트 보러 올 요일과 도착 시간(30분 단위)을 한 번만 정해 주세요.'}
+                      <p className="text-xs font-bold text-slate-700">
+                        피치 못할 사정으로 이번 주 고정 날에 못 올 때, <strong className="text-emerald-700">이번 주 1회만</strong> 다른 날로 이동 요청합니다. (다음 주는 원래 고정 요일 유지)
                       </p>
-                      <span className="text-[11px] font-black px-2.5 py-1 rounded-xl bg-indigo-100 text-indigo-800 border border-indigo-200">
-                        📝 주간 테스트 고정
+                      <span className="text-[11px] font-black px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        담당 선생님 승인 후 이동
                       </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-black text-slate-700">1. 이동할 날짜 선택</label>
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                        {schedules.slice(0, 7).map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              setMoveScheduleId(s.id);
+                              setMoveStartTime('');
+                            }}
+                            className={`px-3 py-2 rounded-xl text-xs font-black whitespace-nowrap cursor-pointer ${
+                              moveTargetSchedule?.id === s.id
+                                ? 'bg-emerald-600 text-white shadow-xs'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            📅 {formatDateWithDayKo(s.date)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {moveTargetSchedule && (
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-black text-slate-700">
+                          2. 도착 시간 선택 ({moveTargetSchedule.start_time} ~ {moveTargetSchedule.end_time})
+                        </label>
+                        <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-40 overflow-y-auto p-0.5">
+                          {(() => {
+                            const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
+                            const nowMins = timeToMinutes(currentTimeStr);
+                            const isToday = moveTargetSchedule.date === todayStr;
+                            return (moveTargetSchedule.intervals || []).map((item) => {
+                              const isPast = isToday && timeToMinutes(item.startTime) < nowMins;
+                              const disabled = item.isFull || isPast;
+                              return (
+                                <button
+                                  key={item.startTime}
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() => !disabled && setMoveStartTime(item.startTime)}
+                                  className={`py-2 rounded-xl font-mono text-xs font-black border transition ${
+                                    disabled
+                                      ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
+                                      : moveStartTime === item.startTime
+                                      ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm cursor-pointer'
+                                      : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-emerald-50 cursor-pointer'
+                                  }`}
+                                >
+                                  {item.startTime}
+                                </button>
+                              );
+                            });
+                          })()}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-black text-slate-700">3. 이동 사유 (필수)</label>
+                      <input
+                        type="text"
+                        value={moveReason}
+                        onChange={(e) => setMoveReason(e.target.value)}
+                        placeholder="예: 이번 주 수요일 학교 행사로 목요일 17:00에 가겠습니다."
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-emerald-500"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowOneTimeMoveForm(false)}
+                        className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-black cursor-pointer"
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting || !moveTargetSchedule || !moveStartTime}
+                        onClick={handleRequestOneTimeMove}
+                        className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs sm:text-sm font-black shadow-md transition cursor-pointer"
+                      >
+                        {submitting
+                          ? '요청 중...'
+                          : moveTargetSchedule && moveStartTime
+                          ? `📩 ${formatDateWithDayKo(moveTargetSchedule.date)} ${moveStartTime}으로 1회 이동 요청 보내기`
+                          : '이동할 날짜와 시간을 선택해 주세요'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  /* 최초 고정 등록 또는 매주 영구 변경 요청 폼 (목적 선택 가능: 테스트 / 보충·질문) */
+                  <div className="bg-white rounded-2xl border border-indigo-200 p-4 space-y-4">
+                    <p className="text-xs font-bold text-slate-600">
+                      {regularClinic
+                        ? '매주 고정 요일·시간(또는 목적)을 영구적으로 바꾸려면 아래 내용을 입력해 주세요. 담당 선생님 확인 후 반영됩니다.'
+                        : '매주 올 목적(테스트 또는 보충·질문), 요일, 도착 시간(30분 단위)을 한 번만 정해 주세요.'}
+                    </p>
+
+                    {/* 목적 선택 (테스트 / 보충·질문) */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-black text-slate-700">1. 고정 방문 목적 선택</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {CLINIC_PURPOSE_LIST.filter((p) => p.code !== 'SELF_STUDY').map((p) => (
+                          <button
+                            key={p.code}
+                            type="button"
+                            onClick={() => setRegPurpose(p.code)}
+                            className={`p-2.5 rounded-xl border-2 text-left transition cursor-pointer ${
+                              regPurpose === p.code
+                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
+                                : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-indigo-50'
+                            }`}
+                          >
+                            <div className="text-xs sm:text-sm font-black flex items-center gap-1">
+                              <span>{p.emoji}</span>
+                              <span>{p.label}</span>
+                            </div>
+                            <div
+                              className={`text-[10.5px] font-semibold mt-0.5 ${
+                                regPurpose === p.code ? 'text-indigo-100' : 'text-slate-500'
+                              }`}
+                            >
+                              {p.desc}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     {/* 요일 선택 (운영 중인 요일만 선택 가능) */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-black text-slate-700">1. 매주 올 요일 선택</label>
+                      <label className="text-xs font-black text-slate-700">2. 매주 올 요일 선택</label>
                       <div className="grid grid-cols-7 gap-1.5">
                         {WEEKDAY_LABELS_KO.map((label, idx) => {
                           const isEnabled = Boolean(operatingHours[idx]?.enabled);
@@ -403,7 +610,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                     {/* 도착 시간 선택 (30분 단위) */}
                     <div className="space-y-1.5">
                       <label className="text-xs font-black text-slate-700">
-                        2. 도착 시간 선택 (30분 단위)
+                        3. 도착 시간 선택 (30분 단위)
                       </label>
                       <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-40 overflow-y-auto p-0.5">
                         {regularTimeOptions.map((t) => (
@@ -425,7 +632,7 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
 
                     {regularClinic && showChangeRequestForm && (
                       <div className="space-y-1.5">
-                        <label className="text-xs font-black text-slate-700">3. 변경 사유</label>
+                        <label className="text-xs font-black text-slate-700">4. 변경 사유</label>
                         <input
                           type="text"
                           value={changeReason}

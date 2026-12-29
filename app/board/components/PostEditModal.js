@@ -10,6 +10,8 @@ export default function PostEditModal({
   setEditCategory,
   editDueDate,
   setEditDueDate,
+  editPostDate,
+  setEditPostDate,
   editTitle,
   setEditTitle,
   editContent,
@@ -108,8 +110,18 @@ export default function PostEditModal({
               </select>
             </div>
 
+            <div className="sm:w-36">
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">📅 게시 날짜</label>
+              <input
+                type="date"
+                value={editPostDate || ''}
+                onChange={(e) => setEditPostDate(e.target.value)}
+                className="w-full p-2.5 border rounded-2xl text-xs bg-slate-50 border-slate-200 font-bold text-slate-800"
+              />
+            </div>
+
             {editCategory === 'HOMEWORK' && (
-              <div className="sm:w-40">
+              <div className="sm:w-36">
                 <label className="block text-[11px] font-bold text-blue-700 mb-1">⏰ 제출 마감일</label>
                 <input
                   type="date"

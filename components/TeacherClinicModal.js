@@ -39,6 +39,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
   const [clinicRegulars, setClinicRegulars] = useState({});
   const [pendingRegularRequests, setPendingRegularRequests] = useState([]);
   // 👥 내 담당 학생 현황 탭 필터 상태
+  const [rosterViewMode, setRosterViewMode] = useState('WEEKDAY'); // 'WEEKDAY' | 'LIST'
   const [rosterFilter, setRosterFilter] = useState('ALL'); // 'ALL' | 'BOOKED' | 'UNBOOKED'
   const [rosterWeekdayFilter, setRosterWeekdayFilter] = useState('ALL'); // 'ALL' | '0'..'6'
   const [rosterSearch, setRosterSearch] = useState('');
@@ -2775,13 +2776,40 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   </select>
                 </div>
 
-                <input
-                  type="text"
-                  value={rosterSearch}
-                  onChange={(e) => setRosterSearch(e.target.value)}
-                  placeholder="🔍 학생 이름/반 검색..."
-                  className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 w-full sm:w-48"
-                />
+                <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto justify-between sm:justify-end">
+                  <div className="inline-flex items-center bg-white p-0.5 rounded-xl border border-slate-200 text-xs font-black">
+                    <button
+                      type="button"
+                      onClick={() => setRosterViewMode('WEEKDAY')}
+                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                        rosterViewMode === 'WEEKDAY'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      📅 요일별 보기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRosterViewMode('LIST')}
+                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                        rosterViewMode === 'LIST'
+                          ? 'bg-indigo-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      📋 학생별 목록
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={rosterSearch}
+                    onChange={(e) => setRosterSearch(e.target.value)}
+                    placeholder="🔍 학생 이름/반 검색..."
+                    className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 flex-1 sm:flex-none sm:w-44"
+                  />
+                </div>
               </div>
 
               {/* 인라인 고정 시간 수정 박스 */}
@@ -2832,7 +2860,179 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                 </div>
               )}
 
-              {/* 학생별 신청/미신청 표 */}
+              {/* 📅 요일별 보기 vs 📋 학생별 목록 */}
+              {rosterViewMode === 'WEEKDAY' ? (
+                <div className="space-y-3">
+                  {rosterFilter !== 'UNBOOKED' && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {WEEKDAY_LABELS_KO.map((dayLabel, dayIdx) => {
+                        if (rosterWeekdayFilter !== 'ALL' && String(rosterWeekdayFilter) !== String(dayIdx)) {
+                          return null;
+                        }
+                        const dayRows = filteredRosterRows
+                          .filter((r) => r.hasRegular && Number(r.regular.weekday) === dayIdx)
+                          .sort((a, b) => {
+                            const tDiff = (a.regular.startTime || '').localeCompare(b.regular.startTime || '');
+                            if (tDiff !== 0) return tDiff;
+                            return (a.student.name || '').localeCompare(b.student.name || '', 'ko');
+                          });
+                        const isOpEnabled = Boolean(operatingHours[dayIdx]?.enabled);
+                        // 미운영 주말이면서 배정 학생도 없으면 숨김 (단, 해당 요일을 직접 필터 선택한 경우 제외)
+                        if (!isOpEnabled && dayRows.length === 0 && rosterWeekdayFilter === 'ALL') {
+                          return null;
+                        }
+
+                        return (
+                          <div
+                            key={dayLabel}
+                            className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs flex flex-col"
+                          >
+                            <div className="bg-slate-50 border-b border-slate-200 px-4 py-2.5 flex items-center justify-between">
+                              <span className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                                <span>📅</span>
+                                <span>매주 {dayLabel}요일</span>
+                              </span>
+                              <span
+                                className={`text-[11px] font-black px-2 py-0.5 rounded-full ${
+                                  dayRows.length > 0
+                                    ? 'bg-indigo-100 text-indigo-800'
+                                    : 'bg-slate-200 text-slate-500'
+                                }`}
+                              >
+                                {dayRows.length}명
+                              </span>
+                            </div>
+
+                            {dayRows.length === 0 ? (
+                              <div className="p-5 text-center text-xs font-bold text-slate-400">
+                                배정된 고정 학생 없음
+                              </div>
+                            ) : (
+                              <div className="divide-y divide-slate-100">
+                                {dayRows.map((row) => (
+                                  <div
+                                    key={row.student.id}
+                                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/70"
+                                  >
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-mono text-xs font-black bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded-md">
+                                          {row.regular.startTime}
+                                        </span>
+                                        <span className="text-xs font-black text-slate-900">
+                                          👤 {row.student.name}
+                                        </span>
+                                        {row.classNames.length > 0 && (
+                                          <span className="text-[10.5px] text-slate-400 font-semibold">
+                                            ({row.classNames.join(', ')})
+                                          </span>
+                                        )}
+                                      </div>
+                                      {row.extras.length > 0 && (
+                                        <div className="flex flex-wrap gap-1 pt-0.5">
+                                          {row.extras.map((ex) => {
+                                            const pInfo = getClinicPurposeInfo(ex.purpose);
+                                            return (
+                                              <span
+                                                key={ex.id}
+                                                className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-bold"
+                                              >
+                                                +{formatDateWithDayKo(ex.date)} {ex.start_time} ({pInfo.emoji}
+                                                {pInfo.label})
+                                              </span>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingRegularStudent({
+                                            student: row.student,
+                                            weekday: Number(row.regular.weekday),
+                                            startTime: row.regular.startTime,
+                                          })
+                                        }
+                                        className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-black cursor-pointer"
+                                      >
+                                        변경
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveAdminRegular(row.student)}
+                                        className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold cursor-pointer"
+                                      >
+                                        해제
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* ⚠️ 고정 클리닉 미신청 학생 카드 */}
+                  {rosterFilter !== 'BOOKED' && rosterWeekdayFilter === 'ALL' && (() => {
+                    const unbookedFiltered = filteredRosterRows.filter((r) => !r.hasRegular);
+                    if (unbookedFiltered.length === 0 && rosterFilter !== 'UNBOOKED') return null;
+                    return (
+                      <div className="bg-rose-50/60 border border-rose-200 rounded-2xl overflow-hidden">
+                        <div className="bg-rose-100/70 border-b border-rose-200 px-4 py-2.5 flex items-center justify-between">
+                          <span className="text-xs sm:text-sm font-black text-rose-900">
+                            ⚠️ 고정 클리닉 미신청 학생 ({unbookedFiltered.length}명)
+                          </span>
+                        </div>
+                        {unbookedFiltered.length === 0 ? (
+                          <div className="p-5 text-center text-xs font-bold text-emerald-700">
+                            🎉 모든 담당 학생이 고정 클리닉을 신청했습니다!
+                          </div>
+                        ) : (
+                          <div className="p-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                            {unbookedFiltered.map((row) => (
+                              <div
+                                key={row.student.id}
+                                className="bg-white rounded-xl border border-rose-200 px-3 py-2 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-black text-slate-900 truncate">
+                                    👤 {row.student.name}
+                                  </div>
+                                  {row.classNames.length > 0 && (
+                                    <div className="text-[10.5px] text-slate-400 font-semibold truncate">
+                                      {row.classNames.join(', ')}
+                                    </div>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingRegularStudent({
+                                      student: row.student,
+                                      weekday: 0,
+                                      startTime: '16:00',
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-black shrink-0 cursor-pointer"
+                                >
+                                  + 고정 지정
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : (
+              /* 학생별 신청/미신청 표 */
               <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
@@ -2921,6 +3121,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
 

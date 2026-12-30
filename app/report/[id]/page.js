@@ -263,7 +263,7 @@ function StudentReportContent() {
                 evaluations={studentAllEvals}
                 defaultViewMode="CARDS"
                 defaultShowDailyCards={true}
-                defaultOnlyIncomplete={false}
+                defaultOnlyIncomplete={true}
               />
             </div>
           </div>

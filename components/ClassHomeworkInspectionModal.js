@@ -17,8 +17,10 @@ export default function ClassHomeworkInspectionModal({
   isOpen,
   onClose,
   selectedClassId = 'ALL',
+  selectedClassIds = null,
   classes = [],
   onSelectClass,
+  onSelectClasses,
   students = [],
   classAllEvals = [],
   onStatusChange,
@@ -29,10 +31,9 @@ export default function ClassHomeworkInspectionModal({
   showToast,
   isLoading = false,
 }) {
-  if (!isOpen) return null;
-
   // 1. 과제가 부여된 과거/현재 수업 날짜 목록 추출 (반을 옮긴 학생의 이전 반 과제도 자연스럽게 포함)
   const availableDates = useMemo(() => {
+    if (!isOpen) return [];
     const datesMap = new Map();
     (classAllEvals || []).forEach((ev) => {
       const parsed = parseEvaluationRecord(ev);
@@ -74,8 +75,58 @@ export default function ClassHomeworkInspectionModal({
   // 5. 뷰 모드: 'CARDS' (학생별 카드 뷰) | 'TABLE' (엑셀 매트릭스 표 뷰)
   const [viewMode, setViewMode] = useState('CARDS');
 
-  // 6. 검색어 (학생 이름 또는 반 이름)
+  // 6. 검색어 (학생 이름 또는 반 이름) & 다중 반 선택 팝오버 상태
   const [searchQuery, setSearchQuery] = useState('');
+  const [showClassPicker, setShowClassPicker] = useState(false);
+
+  const effectiveSelectedClassIds = useMemo(() => {
+    if (Array.isArray(selectedClassIds)) return selectedClassIds.map(String);
+    if (selectedClassId && selectedClassId !== 'ALL') return [String(selectedClassId)];
+    return [];
+  }, [selectedClassIds, selectedClassId]);
+
+  const isAllClasses = effectiveSelectedClassIds.length === 0;
+  const selectedClassObjs = useMemo(() => {
+    const idSet = new Set(effectiveSelectedClassIds);
+    return (classes || []).filter((c) => idSet.has(String(c.id)));
+  }, [classes, effectiveSelectedClassIds]);
+
+  const handleToggleClassInPicker = (classIdStr) => {
+    const targetStr = String(classIdStr);
+    const exists = effectiveSelectedClassIds.includes(targetStr);
+    const nextIds = exists
+      ? effectiveSelectedClassIds.filter((id) => id !== targetStr)
+      : [...effectiveSelectedClassIds, targetStr];
+    if (onSelectClasses) {
+      onSelectClasses(nextIds);
+    } else if (onSelectClass) {
+      onSelectClass(nextIds.length === 1 ? nextIds[0] : 'ALL');
+    }
+  };
+
+  const handleSelectAllClasses = () => {
+    if (onSelectClasses) {
+      onSelectClasses([]);
+    } else if (onSelectClass) {
+      onSelectClass('ALL');
+    }
+    setShowClassPicker(false);
+  };
+
+  // 다중 반 선택(2개 이상) 시 ALL 데이터에서 선택한 반 소속 학생만 필터링
+  const scopedStudents = useMemo(() => {
+    if (effectiveSelectedClassIds.length <= 1) return students || [];
+    const selectedSet = new Set(effectiveSelectedClassIds);
+    return (students || []).filter((st) => {
+      if (Array.isArray(st.classIds) && st.classIds.some((cid) => selectedSet.has(String(cid)))) {
+        return true;
+      }
+      if (st.classId && selectedSet.has(String(st.classId))) {
+        return true;
+      }
+      return false;
+    });
+  }, [students, effectiveSelectedClassIds]);
 
   // 📝 과제별 선생님 전용 한 줄 메모 입력 임시 상태 ({ [`${evalId}_${bookName}`]: text })
   const [memoDrafts, setMemoDrafts] = useState({});
@@ -97,7 +148,7 @@ export default function ClassHomeworkInspectionModal({
 
   // 7. 학생별 과제 데이터 집계 (O(N) 해시맵 그룹핑으로 렌더링 속도 최적화)
   const studentInspectionRows = useMemo(() => {
-    if (!students || students.length === 0) return [];
+    if (!isOpen || !scopedStudents || scopedStudents.length === 0) return [];
 
     const evalsByStudentMap = new Map();
     (classAllEvals || []).forEach((ev) => {
@@ -106,7 +157,7 @@ export default function ClassHomeworkInspectionModal({
       evalsByStudentMap.set(ev.student_id, list);
     });
 
-    return students.map((st) => {
+    return scopedStudents.map((st) => {
       const studentEvals = evalsByStudentMap.get(st.id) || [];
 
       // 과제가 부여된 평가들을 최신순 정렬
@@ -179,7 +230,7 @@ export default function ClassHomeworkInspectionModal({
         hasIncomplete,
       };
     });
-  }, [students, classAllEvals, selectedDateFilter, excludeLatestHomework]);
+  }, [isOpen, scopedStudents, classAllEvals, selectedDateFilter, excludeLatestHomework]);
 
   // 8. 통계 계산
   const stats = useMemo(() => {
@@ -231,8 +282,9 @@ export default function ClassHomeworkInspectionModal({
       return;
     }
 
-    const currentClassObj = classes.find((c) => String(c.id) === String(selectedClassId));
-    const className = selectedClassId === 'ALL' ? '품수학 전체 반' : (currentClassObj?.name || '해당 반');
+    const className = isAllClasses
+      ? '품수학 전체 반'
+      : selectedClassObjs.map((c) => c.name).join(', ') || '해당 반';
     const isAllMode = selectedDateFilter === 'ALL';
     const scopeLabel = isAllMode
       ? excludeLatestHomework
@@ -246,7 +298,7 @@ export default function ClassHomeworkInspectionModal({
     ];
 
     incompleteRows.forEach((r) => {
-      const classTag = selectedClassId === 'ALL' && r.className ? `[${r.className}] ` : '';
+      const classTag = (isAllClasses || effectiveSelectedClassIds.length > 1) && r.className ? `[${r.className}] ` : '';
       lines.push(`• ${classTag}${r.student.name}:`);
       r.incompleteTasks.forEach((t) => {
         const dateTag = isAllMode ? `[${t.formattedDate}] ` : '';
@@ -311,8 +363,7 @@ export default function ClassHomeworkInspectionModal({
     );
   }, [studentInspectionRows, viewMode]);
 
-  const currentClassObj = classes.find((c) => String(c.id) === String(selectedClassId));
-  const isAllClasses = selectedClassId === 'ALL';
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-2 sm:p-4 animate-fade-in">
@@ -330,11 +381,16 @@ export default function ClassHomeworkInspectionModal({
                     <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
                       🌐 전체 반 통합 (반 구분 없음)
                     </span>
-                  ) : currentClassObj ? (
-                    <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">
-                      {currentClassObj.name}
-                    </span>
-                  ) : null}
+                  ) : (
+                    selectedClassObjs.map((cls) => (
+                      <span
+                        key={cls.id}
+                        className="text-xs font-black px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200"
+                      >
+                        {cls.name}
+                      </span>
+                    ))
+                  )}
                 </h3>
                 <p className="text-xs text-slate-500 font-medium mt-0.5">
                   {isAllClasses
@@ -359,25 +415,93 @@ export default function ClassHomeworkInspectionModal({
             </button>
           </div>
 
-          {/* 컨트롤 바: 반 선택 / 검사 범위 / ⏳ 최신 숙제 제외 토글 / 뷰 모드 / 검색 */}
+          {/* 컨트롤 바: 반 선택(다중 선택 지원) / 검사 범위 / ⏳ 최신 숙제 제외 토글 / 뷰 모드 / 검색 */}
           <div className="mt-3.5 pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 flex-wrap">
-              
-              {/* 1. 🌐 반 선택 (전체 반 보기 포함) */}
-              <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-slate-200 shadow-2xs">
-                <span className="text-xs font-bold text-slate-500">반:</span>
-                <select
-                  value={selectedClassId}
-                  onChange={(e) => onSelectClass && onSelectClass(e.target.value)}
-                  className="text-xs font-black text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+              {/* 1. 🌐 다중 반 선택 드롭다운 */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowClassPicker((prev) => !prev)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border shadow-2xs text-xs font-black transition cursor-pointer ${
+                    showClassPicker
+                      ? 'bg-indigo-50 border-indigo-400 text-indigo-900'
+                      : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
+                  }`}
                 >
-                  <option value="ALL">🌐 전체 반 (반 구분 없이 전체 보기)</option>
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  <span className="font-bold text-slate-500">반:</span>
+                  <span>
+                    {isAllClasses
+                      ? '🌐 전체 반'
+                      : selectedClassObjs.length === 1
+                      ? selectedClassObjs[0].name
+                      : `${selectedClassObjs[0]?.name || ''} 외 ${selectedClassObjs.length - 1}개 반`}
+                  </span>
+                  <span className="text-[10px] text-slate-400 ml-0.5">{showClassPicker ? '▲' : '▼'}</span>
+                </button>
+
+                {showClassPicker && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setShowClassPicker(false)}
+                    />
+                    <div className="absolute left-0 top-full mt-1.5 z-50 w-64 bg-white rounded-2xl border border-slate-200 shadow-xl p-2.5 space-y-2">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllClasses}
+                        className={`w-full text-left px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer flex items-center justify-between ${
+                          isAllClasses
+                            ? 'bg-purple-600 text-white shadow-2xs'
+                            : 'bg-slate-50 hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        <span>🌐 전체 반 (모두 보기)</span>
+                        {isAllClasses && <span>✓</span>}
+                      </button>
+
+                      <div className="border-t border-slate-100 pt-1.5 max-h-60 overflow-y-auto space-y-1">
+                        <div className="px-2 text-[10.5px] font-bold text-slate-400">
+                          여러 반을 체크해 한 번에 검사할 수 있습니다
+                        </div>
+                        {classes.map((c) => {
+                          const checked = effectiveSelectedClassIds.includes(String(c.id));
+                          return (
+                            <label
+                              key={c.id}
+                              className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+                                checked
+                                  ? 'bg-indigo-50 text-indigo-900 border border-indigo-200'
+                                  : 'hover:bg-slate-50 text-slate-700 border border-transparent'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleClassInPicker(c.id)}
+                                className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                              />
+                              <span className="truncate flex-1">{c.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      <div className="border-t border-slate-100 pt-2 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-500 px-1">
+                          {isAllClasses ? '전체 반 선택됨' : `${effectiveSelectedClassIds.length}개 반 선택됨`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowClassPicker(false)}
+                          className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"
+                        >
+                          적용
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* 2. 검사 범위: [🌐 전체 누적 통합] or [특정 수업일] */}

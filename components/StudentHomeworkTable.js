@@ -657,15 +657,15 @@ export default function StudentHomeworkTable({
           });
         });
 
-        // 안 한 숙제만 보기 모드일 때는 미완료 숙제가 있는 날짜만 표시 (단, 가장 최신 1개 수업은 진도/테스트 확인용으로 유지)
+        // 안 한 숙제만 보기 모드일 때는 미완료 숙제가 있는 날짜만 표시 (당일 숙제가 모두 완료되었거나 과제가 없는 날은 자동 숨김)
         const cardRowsToRender = onlyIncomplete
-          ? newestFirstRows.filter((row, idx) => {
-              const hasPending = (row.rawHomeworkBooks || []).some(
+          ? newestFirstRows.filter((row) =>
+              (row.rawHomeworkBooks || []).some(
                 (b) => b.name && b.name.trim() && b.range && b.range !== '-' && b.status !== '완료'
-              );
-              return hasPending || idx === 0;
-            })
+              )
+            )
           : newestFirstRows;
+        const hiddenDoneDaysCount = newestFirstRows.length - cardRowsToRender.length;
 
         return (
         <div className="space-y-3">
@@ -719,14 +719,17 @@ export default function StudentHomeworkTable({
             )
           )}
 
-          {/* 📅 학생용: 아래 일자별 수업·진도·숙제 기록 펼치기/접기 버튼 */}
-          {!isEditable && (
+          {/* 📅 학생/학부모용: 아래 일자별 수업·진도·숙제 기록 펼치기/접기 버튼 (표시할 카드가 있을 때만 노출) */}
+          {!isEditable && cardRowsToRender.length > 0 && (
             <button
               type="button"
               onClick={() => setShowDailyCards((prev) => !prev)}
               className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-black text-slate-700 flex items-center justify-between transition cursor-pointer"
             >
-              <span>📅 일자별 수업 · 진도 · 숙제 상세 보기 ({newestFirstRows.length}회)</span>
+              <span>
+                📅 일자별 수업 · 진도 · 숙제 상세 보기 ({cardRowsToRender.length}회
+                {onlyIncomplete && hiddenDoneDaysCount > 0 ? ` · 완료 ${hiddenDoneDaysCount}일 숨김` : ''})
+              </span>
               <span className="text-slate-500">{showDailyCards ? '접기 ▲' : '펼치기 ▼'}</span>
             </button>
           )}

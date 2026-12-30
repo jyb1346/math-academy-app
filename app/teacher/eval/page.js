@@ -132,8 +132,9 @@ export default function TeacherEvalPage() {
   const [showAttendanceModal, setShowAttendanceModal] = useState(false);
   const [classAllEvals, setClassAllEvals] = useState([]);
 
-  // 📋 반 과제 일괄 검사 모달 독립 상태 (전체 반 보기 및 개별 반 전환 지원)
+  // 📋 반 과제 일괄 검사 모달 독립 상태 (전체 반 / 단일 반 / 다중 반 동시 선택 지원)
   const [inspectionClassId, setInspectionClassId] = useState('ALL');
+  const [inspectionClassIds, setInspectionClassIds] = useState([]); // [] = 전체 반, [id1, id2, ...] = 다중 반
   const [inspectionStudents, setInspectionStudents] = useState([]);
   const [inspectionAllEvals, setInspectionAllEvals] = useState([]);
   const [inspectionLoading, setInspectionLoading] = useState(false);
@@ -181,6 +182,7 @@ export default function TeacherEvalPage() {
   const handleOpenClassHomeworkInspection = () => {
     const targetClass = selectedClassId || 'ALL';
     setInspectionClassId(targetClass);
+    setInspectionClassIds(selectedClassId ? [String(selectedClassId)] : []);
     setInspectionStudents(students);
     setInspectionAllEvals(classAllEvals);
     setShowClassHomeworkModal(true);
@@ -3147,10 +3149,19 @@ export default function TeacherEvalPage() {
             isOpen={showClassHomeworkModal}
             onClose={() => setShowClassHomeworkModal(false)}
             selectedClassId={inspectionClassId}
+            selectedClassIds={inspectionClassIds}
             classes={classes}
             onSelectClass={(newClassId) => {
               setInspectionClassId(newClassId);
+              setInspectionClassIds(newClassId === 'ALL' ? [] : [String(newClassId)]);
               fetchInspectionData(newClassId);
+            }}
+            onSelectClasses={(nextIds) => {
+              const cleanIds = Array.isArray(nextIds) ? nextIds.map(String) : [];
+              setInspectionClassIds(cleanIds);
+              const fetchTarget = cleanIds.length === 1 ? cleanIds[0] : 'ALL';
+              setInspectionClassId(fetchTarget);
+              fetchInspectionData(fetchTarget);
             }}
             students={inspectionStudents.length > 0 ? inspectionStudents : students}
             classAllEvals={inspectionAllEvals.length > 0 ? inspectionAllEvals : classAllEvals}

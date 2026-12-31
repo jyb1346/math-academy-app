@@ -6,7 +6,6 @@ import PushNotificationManager from '@/components/PushNotificationManager';
 import ChangePasswordModal from '@/components/ChangePasswordModal';
 import StudentHomeworkTable from '@/components/StudentHomeworkTable';
 import StudentClinicModal from '@/components/StudentClinicModal';
-import StudentScoreSummaryWidget from '@/components/StudentScoreSummaryWidget';
 import RecentAttendanceWidget from '@/components/RecentAttendanceWidget';
 import { logout } from '@/lib/useSession';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
@@ -15,8 +14,6 @@ import { getNowKSTDateAndTime, isClinicScheduleActiveAndUpcoming } from '@/lib/c
 export default function StudentDashboard() {
   const [user, setUser] = useState(null);
   const [evaluations, setEvaluations] = useState([]);
-  const [studentScores, setStudentScores] = useState([]);
-  const [studentScoreProfile, setStudentScoreProfile] = useState({});
   const [qnaStats, setQnaStats] = useState({ pending: 0, answered: 0, resolved: 0, total: 0 });
   const [clinicInfo, setClinicInfo] = useState({ hasActive: false, activeDate: '', myBooking: null, bookingTimeLabel: '', activeScheduleId: null });
   const [loadingEvals, setLoadingEvals] = useState(true);
@@ -26,8 +23,6 @@ export default function StudentDashboard() {
 
   const applyCachedStudentData = (cached) => {
     if (cached.evaluations) setEvaluations(cached.evaluations);
-    if (cached.studentScores) setStudentScores(cached.studentScores);
-    if (cached.studentScoreProfile) setStudentScoreProfile(cached.studentScoreProfile);
     if (cached.clinicInfo) {
       const { todayStr } = getNowKSTDateAndTime();
       if (cached.clinicInfo.activeDate && cached.clinicInfo.activeDate < todayStr) {
@@ -42,7 +37,7 @@ export default function StudentDashboard() {
   const fetchStudentData = async (studentId, showLoading = false) => {
     if (showLoading) setLoadingEvals(true);
     try {
-      // ⚡ 과제표, 성적추이, 클리닉, QnA를 4개 동시 병렬 요청 (직렬 대기 완전 제거)
+      // ⚡ 과제표, 클리닉, QnA를 3개 동시 병렬 요청 (직렬 대기 완전 제거)
       const evalPromise = fetch(`/api/eval?studentId=${encodeURIComponent(studentId)}`)
         .then(async (res) => {
           if (!res.ok) return [];
@@ -53,19 +48,6 @@ export default function StudentDashboard() {
           return list;
         })
         .catch(() => []);
-
-      // 📈 내 중·고교 수학 성적 추이 & 패인 분석 데이터 조회
-      const scorePromise = fetch(`/api/scores?studentId=${encodeURIComponent(studentId)}`)
-        .then(async (res) => {
-          if (!res.ok) return { scores: [], profile: {} };
-          const sJson = await res.json();
-          const myScores = (sJson.scores || []).filter((sc) => String(sc.student_id) === String(studentId));
-          const myProf = sJson.profile || (sJson.studentProfiles && sJson.studentProfiles[studentId]) || {};
-          setStudentScores(myScores);
-          setStudentScoreProfile(myProf);
-          return { scores: myScores, profile: myProf };
-        })
-        .catch(() => ({ scores: [], profile: {} }));
 
       // ⏰ 클리닉 일정 및 내 예약 상태 조회 (오늘 이후 예정된 유효한 일정만 표시)
       const clinicPromise = fetch('/api/clinic/schedules', { cache: 'no-store' })
@@ -133,9 +115,8 @@ export default function StudentDashboard() {
         })
         .catch(() => ({ pending: 0, answered: 0, resolved: 0, total: 0 }));
 
-      const [evList, scData, cInfo, qStats] = await Promise.all([
+      const [evList, cInfo, qStats] = await Promise.all([
         evalPromise,
-        scorePromise,
         clinicPromise,
         qnaPromise,
       ]);
@@ -143,8 +124,6 @@ export default function StudentDashboard() {
       // 캐시 저장 (새로고침/재방문 시 0.0초 즉시 복원)
       setClientCache(`student_dashboard_${studentId}`, {
         evaluations: evList,
-        studentScores: scData.scores,
-        studentScoreProfile: scData.profile,
         clinicInfo: cInfo,
         qnaStats: qStats,
       });
@@ -276,12 +255,6 @@ export default function StudentDashboard() {
             />
           )}
         </div>
-
-        {/* 📈 1-2. 나의 고교 수학 성적 추이 & 패인 분석 리포트 (등록된 성적이 있을 때 자동 표시) */}
-        <StudentScoreSummaryWidget
-          scores={studentScores}
-          profile={studentScoreProfile}
-        />
 
         {/* ⏰ 주말 클리닉 시간 선택 배너 */}
         {clinicInfo.hasActive && (

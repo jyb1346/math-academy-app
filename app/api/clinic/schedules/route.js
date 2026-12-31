@@ -6,6 +6,7 @@ import { loadScoreStore } from '@/lib/scoreStore';
 import {
   ensureUpcomingAutoClinicSchedules,
   getEffectiveOperatingHours,
+  getEffectiveDutySchedule,
 } from '@/lib/clinicAutoEnsure';
 import {
   generateIntervalsWithAvailability,
@@ -186,6 +187,7 @@ export async function GET(req) {
                 (r) => r && r.status === 'PENDING'
               ),
           operatingHours: getEffectiveOperatingHours(sharedScoreStore),
+          dutySchedule: getEffectiveDutySchedule(sharedScoreStore),
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );
@@ -307,6 +309,7 @@ export async function GET(req) {
           regularClinic: sharedScoreStore.clinicRegulars?.[user.id] || null,
           pendingRegularRequest: sharedScoreStore.clinicRegularRequests?.[user.id] || null,
           operatingHours: getEffectiveOperatingHours(sharedScoreStore),
+          dutySchedule: getEffectiveDutySchedule(sharedScoreStore),
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );
@@ -405,6 +408,7 @@ export async function GET(req) {
       clinicRegulars: sharedScoreStore.clinicRegulars || {},
       pendingRegularRequests,
       operatingHours: getEffectiveOperatingHours(sharedScoreStore),
+      dutySchedule: getEffectiveDutySchedule(sharedScoreStore),
     });
   } catch (err) {
     console.error('clinic schedules GET error:', err);

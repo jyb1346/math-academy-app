@@ -11,7 +11,11 @@ import {
   getWeekdayIndexFromDate,
   getNowKSTDateAndTime,
   timeToMinutes,
+  DEFAULT_CLINIC_DUTY_SCHEDULE,
+  getDutyStaffAtTime,
+  getDutyStaffBadgeStyle,
 } from '@/lib/clinicUtils';
+import ClinicDutyTimetableCard, { DayDutySummaryBar } from '@/components/ClinicDutyTimetableCard';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 
 const DEFAULT_OPERATING_HOURS = WEEKDAY_LABELS_KO.map((label, idx) => ({
@@ -26,6 +30,7 @@ const DEFAULT_ARRIVAL_TIMES = generateTimeIntervals('15:00', '22:00', 30).map((i
 export default function StudentClinicModal({ user, initialScheduleId = null, onClose, onBookingUpdated }) {
   const [schedules, setSchedules] = useState([]);
   const [operatingHours, setOperatingHours] = useState(DEFAULT_OPERATING_HOURS);
+  const [dutySchedule, setDutySchedule] = useState(DEFAULT_CLINIC_DUTY_SCHEDULE);
   const [regularClinic, setRegularClinic] = useState(null);
   const [pendingRegularRequest, setPendingRegularRequest] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -72,6 +77,9 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
               data.operatingHours[prev]?.enabled ? prev : firstEnabled.dayIdx
             );
           }
+        }
+        if (Array.isArray(data.dutySchedule) && data.dutySchedule.length > 0) {
+          setDutySchedule(data.dutySchedule);
         }
         setClientCache(studentCacheKey, {
           schedules: activeList,
@@ -353,6 +361,9 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
             </div>
           ) : (
             <>
+              {/* 👨‍🏫 자습실 질문가능 선생님 전체 시간표 (접기/펼치기) */}
+              <ClinicDutyTimetableCard dutySchedule={dutySchedule} />
+
               {/* ===================================================================== */}
               {/* 1️⃣ 나의 매주 고정 클리닉 (주 1회 메인 — 1번 설정 후 고정 유지) */}
               {/* ===================================================================== */}
@@ -607,26 +618,51 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                       </div>
                     </div>
 
-                    {/* 도착 시간 선택 (30분 단위) */}
+                    {/* 도착 시간 선택 (30분 단위 + 담당 선생님 표시) */}
                     <div className="space-y-1.5">
                       <label className="text-xs font-black text-slate-700">
                         3. 도착 시간 선택 (30분 단위)
                       </label>
-                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 max-h-40 overflow-y-auto p-0.5">
-                        {regularTimeOptions.map((t) => (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() => setRegStartTime(t)}
-                            className={`py-2 rounded-xl font-mono text-xs font-black border transition cursor-pointer ${
-                              effectiveRegStartTime === t
-                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
-                                : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-indigo-50'
-                            }`}
-                          >
-                            {t}
-                          </button>
-                        ))}
+                      <DayDutySummaryBar dutySchedule={dutySchedule} dayIdx={regWeekday} />
+                      <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 max-h-48 overflow-y-auto p-0.5">
+                        {regularTimeOptions.map((t) => {
+                          const staff = getDutyStaffAtTime(dutySchedule, regWeekday, t);
+                          const staffStyle = staff ? getDutyStaffBadgeStyle(staff) : null;
+                          const isSelected = effectiveRegStartTime === t;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => setRegStartTime(t)}
+                              className={`py-2 px-1 rounded-xl border transition cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
+                                isSelected
+                                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
+                                  : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-indigo-50'
+                              }`}
+                            >
+                              <span className="font-mono text-xs font-black">{t}</span>
+                              {staff ? (
+                                <span
+                                  className={`text-[10px] font-black px-1.5 py-0.2 rounded-md border leading-tight ${
+                                    isSelected
+                                      ? 'bg-white/20 text-white border-white/30'
+                                      : staffStyle.pill
+                                  }`}
+                                >
+                                  {staff}
+                                </span>
+                              ) : (
+                                <span
+                                  className={`text-[10px] font-semibold ${
+                                    isSelected ? 'text-indigo-200' : 'text-slate-400'
+                                  }`}
+                                >
+                                  자습
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -781,28 +817,35 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                           </div>
                         </div>
 
-                        {/* 도착 시간 1개 선택 (30분 단위) */}
+                        {/* 도착 시간 1개 선택 (30분 단위 + 담당 선생님 표시) */}
                         <div className="space-y-1.5">
                           <label className="text-xs font-black text-slate-700">
                             도착 시간 선택 ({currentSchedule.start_time} ~ {currentSchedule.end_time}, 30분 단위)
                           </label>
+                          <DayDutySummaryBar
+                            dutySchedule={dutySchedule}
+                            dayIdx={getWeekdayIndexFromDate(currentSchedule.date)}
+                          />
                           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                             {(() => {
                               const { todayStr, nowTimeStr } = getNowKSTDateAndTime();
                               const nowMins = timeToMinutes(nowTimeStr);
                               const isToday = currentSchedule.date === todayStr;
+                              const schedDayIdx = getWeekdayIndexFromDate(currentSchedule.date);
                               return (currentSchedule.intervals || []).map((item) => {
                                 const isSelected = extraStartTime === item.startTime;
                                 const isFull = item.isFull;
                                 const isPast = isToday && timeToMinutes(item.startTime) < nowMins;
                                 const disabled = isFull || isPast;
+                                const staff = getDutyStaffAtTime(dutySchedule, schedDayIdx, item.startTime);
+                                const staffStyle = staff ? getDutyStaffBadgeStyle(staff) : null;
                                 return (
                                   <button
                                     key={item.startTime}
                                     type="button"
                                     disabled={disabled}
                                     onClick={() => !disabled && setExtraStartTime(item.startTime)}
-                                    className={`p-2.5 rounded-xl border-2 text-center transition ${
+                                    className={`p-2 rounded-xl border-2 text-center transition flex flex-col items-center gap-0.5 ${
                                       disabled
                                         ? 'bg-slate-100 border-slate-200 opacity-45 cursor-not-allowed'
                                         : isSelected
@@ -811,7 +854,18 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
                                     }`}
                                   >
                                     <div className="font-mono text-sm font-black">{item.startTime}</div>
-                                    <div className="text-[10px] font-bold mt-0.5">
+                                    {staff && !isPast && (
+                                      <span
+                                        className={`text-[10px] font-black px-1.5 py-0.2 rounded border leading-tight ${
+                                          isSelected
+                                            ? 'bg-white/20 text-white border-white/30'
+                                            : staffStyle.pill
+                                        }`}
+                                      >
+                                        {staff}
+                                      </span>
+                                    )}
+                                    <div className="text-[10px] font-bold">
                                       {isPast ? (
                                         <span className="text-slate-400">지난 시간</span>
                                       ) : isFull ? (

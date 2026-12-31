@@ -12,7 +12,11 @@ import {
   getWeekdayIndexFromDate,
   getNowKSTDateAndTime,
   timeToMinutes,
+  DEFAULT_CLINIC_DUTY_SCHEDULE,
+  getDutyStaffAtTime,
+  getDutyStaffBadgeStyle,
 } from '@/lib/clinicUtils';
+import ClinicDutyTimetableCard, { DayDutySummaryBar } from '@/components/ClinicDutyTimetableCard';
 
 function isScheduleEligibleForStudent(sched, student) {
   if (!sched || !student) return false;
@@ -65,6 +69,7 @@ export default function KioskClinicPage() {
   const [matchedStudents, setMatchedStudents] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [operatingHours, setOperatingHours] = useState(DEFAULT_OPERATING_HOURS);
+  const [dutySchedule, setDutySchedule] = useState(DEFAULT_CLINIC_DUTY_SCHEDULE);
 
   // Step 2: 선택된 본인 학생 & 도착 시간 선택 (최초 고정 등록=목적 선택 OR 추가 방문)
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -190,6 +195,9 @@ export default function KioskClinicPage() {
               data.operatingHours[prev]?.enabled ? prev : firstEnabled.dayIdx
             );
           }
+        }
+        if (Array.isArray(data.dutySchedule) && data.dutySchedule.length > 0) {
+          setDutySchedule(data.dutySchedule);
         }
 
         if (matches.length === 0) {
@@ -664,23 +672,44 @@ export default function KioskClinicPage() {
 
             <div className="space-y-2">
               <div className="text-sm font-black text-slate-700">3. 도착 시간 (30분 단위)</div>
-              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2.5">
-                {regularTimeOptions.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setRegStartTime(t)}
-                    className={`py-3.5 rounded-2xl font-mono text-base font-black border-2 transition cursor-pointer ${
-                      effectiveRegStartTime === t
-                        ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
-                        : 'bg-white border-slate-200 text-slate-900 hover:bg-indigo-50'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
+              <DayDutySummaryBar dutySchedule={dutySchedule} dayIdx={regWeekday} />
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
+                {regularTimeOptions.map((t) => {
+                  const staff = getDutyStaffAtTime(dutySchedule, regWeekday, t);
+                  const staffStyle = staff ? getDutyStaffBadgeStyle(staff) : null;
+                  const isSelected = effectiveRegStartTime === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setRegStartTime(t)}
+                      className={`py-2.5 px-1.5 rounded-2xl border-2 transition cursor-pointer flex flex-col items-center gap-1 ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
+                          : 'bg-white border-slate-200 text-slate-900 hover:bg-indigo-50'
+                      }`}
+                    >
+                      <span className="font-mono text-base font-black">{t}</span>
+                      {staff ? (
+                        <span
+                          className={`text-[11px] font-black px-2 py-0.5 rounded-lg border leading-tight ${
+                            isSelected ? 'bg-white/20 text-white border-white/30' : staffStyle.pill
+                          }`}
+                        >
+                          {staff}
+                        </span>
+                      ) : (
+                        <span className={`text-[11px] font-bold ${isSelected ? 'text-indigo-200' : 'text-slate-400'}`}>
+                          자습
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
+            <ClinicDutyTimetableCard dutySchedule={dutySchedule} compact />
 
             <button
               type="button"
@@ -717,6 +746,8 @@ export default function KioskClinicPage() {
                 ※ 고정 시간 변경은 담당 선생님께 요청해 주세요.
               </span>
             </div>
+
+            <ClinicDutyTimetableCard dutySchedule={dutySchedule} compact />
 
             {!hasActiveSchedules || !currentSchedule ? (
               <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-12 text-center text-sm font-bold text-slate-500">
@@ -809,23 +840,31 @@ export default function KioskClinicPage() {
                   ))}
                 </div>
 
+                <DayDutySummaryBar
+                  dutySchedule={dutySchedule}
+                  dayIdx={getWeekdayIndexFromDate(currentSchedule.date)}
+                />
+
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
                   {(() => {
                     const { todayStr, nowTimeStr } = getNowKSTDateAndTime();
                     const nowMins = timeToMinutes(nowTimeStr);
                     const isToday = currentSchedule.date === todayStr;
+                    const schedDayIdx = getWeekdayIndexFromDate(currentSchedule.date);
                     return (currentSchedule.intervals || []).map((item) => {
                       const isSelected = extraStartTime === item.startTime;
                       const isFull = item.isFull;
                       const isPast = isToday && timeToMinutes(item.startTime) < nowMins;
                       const disabled = isFull || isPast;
+                      const staff = getDutyStaffAtTime(dutySchedule, schedDayIdx, item.startTime);
+                      const staffStyle = staff ? getDutyStaffBadgeStyle(staff) : null;
                       return (
                         <button
                           key={item.startTime}
                           type="button"
                           disabled={disabled}
                           onClick={() => !disabled && setExtraStartTime(item.startTime)}
-                          className={`p-3.5 rounded-2xl border-2 text-center transition ${
+                          className={`p-3 rounded-2xl border-2 text-center transition flex flex-col items-center gap-1 ${
                             disabled
                               ? 'bg-slate-100 border-slate-200 opacity-45 cursor-not-allowed'
                               : isSelected
@@ -834,7 +873,16 @@ export default function KioskClinicPage() {
                           }`}
                         >
                           <div className="font-mono text-base font-black">{item.startTime}</div>
-                          <div className="text-[11px] font-bold mt-0.5">
+                          {staff && !isPast && (
+                            <span
+                              className={`text-[11px] font-black px-2 py-0.5 rounded-lg border leading-tight ${
+                                isSelected ? 'bg-white/20 text-white border-white/30' : staffStyle.pill
+                              }`}
+                            >
+                              {staff}
+                            </span>
+                          )}
+                          <div className="text-[11px] font-bold">
                             {isPast
                               ? '지난 시간'
                               : isFull

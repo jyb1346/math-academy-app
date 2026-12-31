@@ -5,6 +5,7 @@ import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
 import {
   ensureUpcomingAutoClinicSchedules,
   getEffectiveOperatingHours,
+  getEffectiveDutySchedule,
 } from '@/lib/clinicAutoEnsure';
 import {
   getNowKSTDateAndTime,
@@ -270,6 +271,7 @@ export async function GET(req) {
       matches: matchesWithRegular,
       schedules: schedulesPayload,
       operatingHours: getEffectiveOperatingHours(scoreStore),
+      dutySchedule: getEffectiveDutySchedule(scoreStore),
     });
   } catch (err) {
     console.error('GET /api/clinic/kiosk error:', err);

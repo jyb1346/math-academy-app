@@ -17,7 +17,9 @@ import {
   WEEKDAY_LABELS_KO,
   getClinicPurposeInfo,
   CLINIC_PURPOSE_LIST,
+  DEFAULT_CLINIC_DUTY_SCHEDULE,
 } from '@/lib/clinicUtils';
+import ClinicDutyTimetableCard from '@/components/ClinicDutyTimetableCard';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
 
 function formatTimeHHMM(val) {
@@ -54,6 +56,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       endTime: idx < 5 ? '22:00' : '18:00',
     }))
   );
+  const [dutySchedule, setDutySchedule] = useState(DEFAULT_CLINIC_DUTY_SCHEDULE);
   const [savingOperatingHours, setSavingOperatingHours] = useState(false);
   const [selectedScheduleId, setSelectedScheduleId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -161,11 +164,11 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       const res = await fetch('/api/clinic/operating-hours', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operatingHours }),
+        body: JSON.stringify({ operatingHours, dutySchedule }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '저장 실패');
-      alert('✅ 요일별 상시 클리닉 운영 시간이 저장되었습니다!\n앞으로 2주치 일정이 자동 유지됩니다.');
+      alert('✅ 요일별 상시 클리닉 운영 시간과 질문 담당 선생님 시간표가 저장되었습니다!');
       await fetchClinicData(false);
       setActiveTab('TIMETABLE');
     } catch (err) {
@@ -220,6 +223,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
       setPendingRegularRequests(data.pendingRegularRequests || []);
       if (Array.isArray(data.operatingHours) && data.operatingHours.length === 7) {
         setOperatingHours(data.operatingHours);
+      }
+      if (Array.isArray(data.dutySchedule) && data.dutySchedule.length > 0) {
+        setDutySchedule(data.dutySchedule);
       }
       setClientCache(cacheKey, data);
 
@@ -3251,13 +3257,119 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
                 ))}
               </div>
 
+              {/* 👨‍🏫 자습실 질문가능 선생님 배치 설정 & 실시간 미리보기 */}
+              <div className="pt-4 border-t border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h4 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <span>👨‍🏫</span>
+                      <span>자습실 질문가능 선생님 배치표</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 font-semibold mt-0.5">
+                      학생 앱·로비 키오스크 클리닉 신청 화면에 요일·시간대별 담당 선생님이 바로 표시됩니다.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDutySchedule((prev) => [
+                        ...prev,
+                        { dayIdx: 0, startTime: '14:00', endTime: '17:00', staffName: '' },
+                      ])
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-black cursor-pointer"
+                  >
+                    + 담당 시간 추가
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                  {dutySchedule.map((slot, idx) => (
+                    <div
+                      key={idx}
+                      className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs"
+                    >
+                      <select
+                        value={slot.dayIdx}
+                        onChange={(e) =>
+                          setDutySchedule((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, dayIdx: Number(e.target.value) } : item
+                            )
+                          )
+                        }
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-black text-slate-800"
+                      >
+                        {WEEKDAY_LABELS_KO.map((lbl, dIdx) => (
+                          <option key={lbl} value={dIdx}>
+                            {lbl}요일
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="time"
+                        step="1800"
+                        value={slot.startTime}
+                        onChange={(e) =>
+                          setDutySchedule((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, startTime: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-bold text-slate-800"
+                      />
+                      <span className="text-slate-400 font-bold">~</span>
+                      <input
+                        type="time"
+                        step="1800"
+                        value={slot.endTime}
+                        onChange={(e) =>
+                          setDutySchedule((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, endTime: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 font-bold text-slate-800"
+                      />
+                      <input
+                        type="text"
+                        placeholder="선생님 이름"
+                        value={slot.staffName}
+                        onChange={(e) =>
+                          setDutySchedule((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, staffName: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="flex-1 min-w-[80px] bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 font-black text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDutySchedule((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-black cursor-pointer"
+                        title="삭제"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <ClinicDutyTimetableCard dutySchedule={dutySchedule} defaultExpanded compact />
+              </div>
+
               <button
                 type="button"
                 disabled={savingOperatingHours}
                 onClick={handleSaveOperatingHours}
                 className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-md transition cursor-pointer disabled:opacity-50"
               >
-                {savingOperatingHours ? '저장 및 자동 생성 중...' : '💾 상시 운영 시간 저장 (2주치 자동 반영)'}
+                {savingOperatingHours ? '저장 및 자동 생성 중...' : '💾 운영 시간 & 질문 담당표 저장'}
               </button>
             </div>
           )}

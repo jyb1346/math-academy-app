@@ -3,6 +3,11 @@ import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
 import {
+  ensureUpcomingAutoClinicSchedules,
+  getEffectiveOperatingHours,
+  getEffectiveDutySchedule,
+} from '@/lib/clinicAutoEnsure';
+import {
   getNowKSTDateAndTime,
   normalizeClinicSchedule,
   isClinicScheduleActiveAndUpcoming,
@@ -13,6 +18,11 @@ import {
   checkMultipleRangesCapacity,
   getWeekRange,
   MIN_WEEKLY_CLINIC_MINUTES,
+  normalizeClinicPurpose,
+  getClinicPurposeInfo,
+  computeArrivalEndTime,
+  parseBookingMeta,
+  mergeBookingMeta,
 } from '@/lib/clinicUtils';
 
 function isScheduleEligibleForStudent(sched, studentMeta) {
@@ -130,8 +140,10 @@ export async function GET(req) {
     const pin = String(searchParams.get('pin') || '').trim();
     const forceRefresh = searchParams.get('refresh') === '1';
 
-    // pin 파라미터가 없으면 일정 오픈 여부만 반환 (개인정보·명단 노출 0) + 서버 캐시 병렬 예열
+    // pin 파라미터가 없으면 일정 오픈 여부만 반환 (개인정보·명단 노출 0) + 서버 캐시 병렬 예열 + 상시 일정 자동 보장
     if (!pin) {
+      const preStore = await loadScoreStore(db).catch(() => ({}));
+      await ensureUpcomingAutoClinicSchedules(db, preStore);
       const [schedRes] = await Promise.all([
         db
           .from('clinic_schedules')
@@ -194,14 +206,22 @@ export async function GET(req) {
 
     const matchedIdSet = new Set(matchedStudents.map((s) => String(s.id)));
     const scheduleIds = activeSchedules.map((s) => s.id);
-    let allBookings = [];
-    if (scheduleIds.length > 0) {
-      const { data: bRows } = await db
-        .from('clinic_bookings')
-        .select('id, schedule_id, student_id, start_time, end_time, status')
-        .in('schedule_id', scheduleIds);
-      allBookings = (bRows || []).filter((b) => b.status !== 'CANCELLED');
-    }
+    const [bRes, scoreStore] = await Promise.all([
+      scheduleIds.length > 0
+        ? db
+            .from('clinic_bookings')
+            .select('id, schedule_id, student_id, start_time, end_time, status, subject, memo')
+            .in('schedule_id', scheduleIds)
+        : Promise.resolve({ data: [] }),
+      loadScoreStore(db).catch(() => ({ clinicRegulars: {}, clinicRegularRequests: {} })),
+    ]);
+    const allBookings = (bRes.data || []).filter((b) => b.status !== 'CANCELLED');
+
+    const matchesWithRegular = matchedStudents.map((st) => ({
+      ...st,
+      regularClinic: scoreStore?.clinicRegulars?.[st.id] || null,
+      pendingRegularRequest: scoreStore?.clinicRegularRequests?.[st.id] || null,
+    }));
 
     // 일치한 학생(들)에게 해당하는 일정과 본인 예약 내역만 포함
     const schedulesPayload = activeSchedules.map((sched) => {
@@ -216,12 +236,15 @@ export async function GET(req) {
       const bookingsByStudent = {};
       schedBookings.forEach((b) => {
         if (!matchedIdSet.has(String(b.student_id))) return;
+        const meta = parseBookingMeta(b);
         if (!bookingsByStudent[b.student_id]) bookingsByStudent[b.student_id] = [];
         bookingsByStudent[b.student_id].push({
           id: b.id,
           start_time: b.start_time,
           end_time: b.end_time,
           status: b.status,
+          purpose: meta.purpose,
+          is_main: meta.is_main,
         });
       });
 
@@ -245,8 +268,10 @@ export async function GET(req) {
 
     return NextResponse.json({
       hasActiveSchedules: activeSchedules.length > 0,
-      matches: matchedStudents,
+      matches: matchesWithRegular,
       schedules: schedulesPayload,
+      operatingHours: getEffectiveOperatingHours(scoreStore),
+      dutySchedule: getEffectiveDutySchedule(scoreStore),
     });
   } catch (err) {
     console.error('GET /api/clinic/kiosk error:', err);
@@ -261,20 +286,111 @@ export async function POST(req) {
 
   try {
     const body = await req.json();
-    const { studentId, weeklySelections = [] } = body;
+    const { studentId, mode = 'ARRIVAL', scheduleId, startTime, purpose = 'TEST', weeklySelections = [] } = body;
 
     if (!studentId) {
       return NextResponse.json({ error: '학생을 선택해 주세요.' }, { status: 400 });
+    }
+
+    const db = getSupabaseAdmin(req);
+
+    // 🎯 개편 모드: 요일 + 도착 시간(30분 단위) + 방문 목적 단일 추가 방문 신청
+    if (mode === 'ARRIVAL' && scheduleId && startTime) {
+      const [{ data: schedRow }, { data: studentRow }] = await Promise.all([
+        db.from('clinic_schedules').select('*').eq('id', scheduleId).maybeSingle(),
+        db.from('users').select('id, name, teacher_id').eq('id', studentId).maybeSingle(),
+      ]);
+      if (!schedRow || !schedRow.is_active) {
+        return NextResponse.json({ error: '신청 가능한 클리닉 일정이 아닙니다.' }, { status: 404 });
+      }
+      if (!studentRow) {
+        return NextResponse.json({ error: '학생 정보를 찾을 수 없습니다.' }, { status: 404 });
+      }
+      const sched = normalizeClinicSchedule(schedRow);
+      const { todayStr, nowTimeStr } = getNowKSTDateAndTime();
+      const startMins = timeToMinutes(startTime);
+      const schedStartMins = timeToMinutes(sched.start_time);
+      const schedEndMins = timeToMinutes(sched.end_time);
+      if (startMins < schedStartMins || startMins >= schedEndMins) {
+        return NextResponse.json(
+          { error: `운영 시간(${sched.start_time}~${sched.end_time}) 내의 도착 시간을 선택해 주세요.` },
+          { status: 400 }
+        );
+      }
+      if (sched.date === todayStr && startMins < timeToMinutes(nowTimeStr)) {
+        return NextResponse.json(
+          { error: '이미 지나간 시간은 신청할 수 없습니다. 현재 시각 이후의 시간을 선택해 주세요.' },
+          { status: 400 }
+        );
+      }
+
+      const computedEndTime = computeArrivalEndTime(startTime, sched.end_time);
+      const { data: existingBookings } = await db
+        .from('clinic_bookings')
+        .select('*')
+        .eq('schedule_id', scheduleId)
+        .neq('status', 'CANCELLED');
+
+      const alreadySameDay = (existingBookings || []).find(
+        (b) => String(b.student_id) === String(studentId) && b.start_time === startTime
+      );
+      if (alreadySameDay) {
+        return NextResponse.json(
+          { error: '이미 해당 요일·시간에 신청되어 있습니다.' },
+          { status: 400 }
+        );
+      }
+
+      if (sched.max_capacity && sched.max_capacity > 0) {
+        const cap = checkMultipleRangesCapacity(
+          [{ startTime, endTime: computedEndTime }],
+          existingBookings || [],
+          sched.max_capacity,
+          studentId
+        );
+        if (cap.isFull) {
+          return NextResponse.json(
+            { error: `선택한 시간(${startTime})은 정원(${sched.max_capacity}명) 마감되었습니다.` },
+            { status: 400 }
+          );
+        }
+      }
+
+      const purposeCode = normalizeClinicPurpose(purpose);
+      const purposeInfo = getClinicPurposeInfo(purposeCode);
+      const { data: inserted, error: insErr } = await db
+        .from('clinic_bookings')
+        .insert([
+          {
+            schedule_id: scheduleId,
+            student_id: studentId,
+            start_time: startTime,
+            end_time: computedEndTime,
+            status: 'BOOKED',
+            subject: purposeInfo.label,
+            memo: mergeBookingMeta(null, { purpose: purposeCode, is_main: false }),
+          },
+        ])
+        .select('*')
+        .single();
+      if (insErr) {
+        return NextResponse.json({ error: insErr.message }, { status: 500 });
+      }
+      return NextResponse.json({
+        ok: true,
+        studentName: studentRow.name,
+        booking: inserted,
+        bookings: [inserted],
+      });
     }
 
     const nonEmpty = (weeklySelections || []).filter(
       (item) => item && item.scheduleId && Array.isArray(item.selectedBlocks) && item.selectedBlocks.length > 0
     );
     if (nonEmpty.length === 0) {
-      return NextResponse.json({ error: '신청할 시간 블록을 선택해 주세요.' }, { status: 400 });
+      return NextResponse.json({ error: '신청할 시간을 선택해 주세요.' }, { status: 400 });
     }
 
-    const db = getSupabaseAdmin(req);
     const schedIds = nonEmpty.map((s) => s.scheduleId);
     const { data: schedRows, error: schedErr } = await db
       .from('clinic_schedules')
@@ -424,6 +540,58 @@ export async function POST(req) {
     });
   } catch (err) {
     console.error('POST /api/clinic/kiosk error:', err);
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+// DELETE /api/clinic/kiosk — 로비 태블릿에서 본인이 신청한 추가 방문(비고정·미출석) 취소
+export async function DELETE(req) {
+  const { error } = requireRole(req, ['KIOSK', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  if (error) return error;
+
+  try {
+    const { searchParams } = new URL(req.url);
+    const bookingId = String(searchParams.get('bookingId') || '').trim();
+    const studentId = String(searchParams.get('studentId') || '').trim();
+
+    if (!bookingId || !studentId) {
+      return NextResponse.json({ error: '예약 및 학생 정보가 필요합니다.' }, { status: 400 });
+    }
+
+    const db = getSupabaseAdmin(req);
+    const { data: booking } = await db
+      .from('clinic_bookings')
+      .select('id, student_id, status, memo, subject')
+      .eq('id', bookingId)
+      .maybeSingle();
+
+    if (!booking) {
+      return NextResponse.json({ error: '예약 내역을 찾을 수 없습니다.' }, { status: 404 });
+    }
+    if (String(booking.student_id) !== studentId) {
+      return NextResponse.json({ error: '본인의 예약만 취소할 수 있습니다.' }, { status: 403 });
+    }
+    if (parseBookingMeta(booking).is_main) {
+      return NextResponse.json(
+        { error: '매주 고정 클리닉은 로비에서 취소할 수 없습니다. 담당 선생님께 문의해 주세요.' },
+        { status: 400 }
+      );
+    }
+    if (booking.status !== 'BOOKED') {
+      return NextResponse.json(
+        { error: '이미 출석·완료 처리된 예약은 취소할 수 없습니다.' },
+        { status: 400 }
+      );
+    }
+
+    const { error: delErr } = await db.from('clinic_bookings').delete().eq('id', bookingId);
+    if (delErr) {
+      return NextResponse.json({ error: delErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/clinic/kiosk error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

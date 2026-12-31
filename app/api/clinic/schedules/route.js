@@ -4,14 +4,25 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendPushToUsers } from '@/lib/pushService';
 import { loadScoreStore } from '@/lib/scoreStore';
 import {
+  ensureUpcomingAutoClinicSchedules,
+  getEffectiveOperatingHours,
+  getEffectiveDutySchedule,
+} from '@/lib/clinicAutoEnsure';
+import {
   generateIntervalsWithAvailability,
   generateTeacherTimetableGrid,
+  generateHourlyOccupancySummary,
   normalizeClinicSchedule,
   serializeTargetMeta,
   getNowKSTDateAndTime,
   isClinicScheduleActiveAndUpcoming,
   parseBookingMeta,
+  mergeBookingMeta,
   formatDateWithDayKo,
+  getWeekdayIndexFromDate,
+  normalizeClinicPurpose,
+  getClinicPurposeInfo,
+  computeArrivalEndTime,
 } from '@/lib/clinicUtils';
 
 // GET /api/clinic/schedules — 클리닉 일정 및 예약 현황 조회
@@ -25,6 +36,15 @@ export async function GET(req) {
 
   try {
     const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
+    const sharedScoreStore = await loadScoreStore(db).catch(() => ({
+      studentProfiles: {},
+      clinicRegulars: {},
+      clinicRegularRequests: {},
+      clinicOperatingHours: null,
+    }));
+
+    // 🗓️ 상시 자동 운영: 향후 14일 기본 운영 요일 일정 자동 보장 (휴무 닫기한 날은 건드리지 않음)
+    await ensureUpcomingAutoClinicSchedules(db, sharedScoreStore);
 
     // 1. 활성 클리닉 일정 조회 (최근 및 향후 일정 중심)
     let query = db
@@ -151,11 +171,26 @@ export async function GET(req) {
     const scheduleIds = scheduleList.map((s) => s.id);
 
     if (scheduleIds.length === 0) {
-      return NextResponse.json({
-        schedules: [],
-        bookings: [],
-        myBookings: [],
-      });
+      return NextResponse.json(
+        {
+          schedules: [],
+          bookings: [],
+          myBookings: [],
+          regularClinic: isStudent ? sharedScoreStore.clinicRegulars?.[user.id] || null : null,
+          pendingRegularRequest: isStudent
+            ? sharedScoreStore.clinicRegularRequests?.[user.id] || null
+            : null,
+          clinicRegulars: isStudent ? undefined : sharedScoreStore.clinicRegulars || {},
+          pendingRegularRequests: isStudent
+            ? undefined
+            : Object.values(sharedScoreStore.clinicRegularRequests || {}).filter(
+                (r) => r && r.status === 'PENDING'
+              ),
+          operatingHours: getEffectiveOperatingHours(sharedScoreStore),
+          dutySchedule: getEffectiveDutySchedule(sharedScoreStore),
+        },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     // 2. 예약 데이터 조회
@@ -174,14 +209,11 @@ export async function GET(req) {
 
     let userMap = {};
     if (studentIds.length > 0) {
-      const [{ data: userData }, scoreStore] = await Promise.all([
-        db
-          .from('users')
-          .select('id, name, email, parent_phone, teacher_id')
-          .in('id', studentIds),
-        loadScoreStore(db).catch(() => ({ studentProfiles: {} })),
-      ]);
-      const profMap = scoreStore?.studentProfiles || {};
+      const { data: userData } = await db
+        .from('users')
+        .select('id, name, email, parent_phone, teacher_id')
+        .in('id', studentIds);
+      const profMap = sharedScoreStore?.studentProfiles || {};
       (userData || []).forEach((u) => {
         const prof = profMap[u.id] || {};
         userMap[u.id] = {
@@ -204,6 +236,15 @@ export async function GET(req) {
         assistant_memo: meta.assistant_memo,
         assistant_memo_by: meta.assistant_memo_by,
         assistant_memo_at: meta.assistant_memo_at,
+        purpose: meta.purpose,
+        is_main: meta.is_main,
+        one_time_moved: meta.one_time_moved,
+        moved_from_date: meta.moved_from_date,
+        test_score: meta.test_score,
+        test_note: meta.test_note,
+        wrong_variant_done: meta.wrong_variant_done,
+        scored_by: meta.scored_by,
+        scored_at: meta.scored_at,
         users: userMap[b.student_id] || { id: b.student_id, name: '학생' },
       };
     });
@@ -265,6 +306,10 @@ export async function GET(req) {
         {
           schedules: enrichedSchedules,
           myBookings: bookingList.filter((b) => b.student_id === user.id),
+          regularClinic: sharedScoreStore.clinicRegulars?.[user.id] || null,
+          pendingRegularRequest: sharedScoreStore.clinicRegularRequests?.[user.id] || null,
+          operatingHours: getEffectiveOperatingHours(sharedScoreStore),
+          dutySchedule: getEffectiveDutySchedule(sharedScoreStore),
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );
@@ -304,6 +349,11 @@ export async function GET(req) {
         sched.end_time,
         schedBookings
       );
+      const hourlyOccupancy = generateHourlyOccupancySummary(
+        sched.start_time,
+        sched.end_time,
+        schedBookings
+      );
 
       const activeBookings = schedBookings.filter((b) => b.status !== 'CANCELLED');
       const uniqueStudentIds = new Set(activeBookings.map((b) => b.student_id));
@@ -314,6 +364,7 @@ export async function GET(req) {
         bookings: schedBookings,
         rescheduleRequests: schedReschedules,
         timetableGrid,
+        hourlyOccupancy,
         stats: {
           total: uniqueStudentIds.size,
           uniqueStudents: uniqueStudentIds.size,
@@ -326,10 +377,38 @@ export async function GET(req) {
       };
     });
 
+    let pendingRegularRequests = Object.values(sharedScoreStore.clinicRegularRequests || {}).filter(
+      (r) => r && r.status === 'PENDING'
+    );
+
+    // 🔄 고정 시간 변경 요청: 일반 강사는 본인 담당 학생 요청만 표시
+    if (pendingRegularRequests.length > 0 && user.role === 'TEACHER') {
+      const [{ data: directSt }, { data: myCls }] = await Promise.all([
+        db.from('users').select('id').eq('role', 'STUDENT').eq('teacher_id', user.id),
+        db.from('classes').select('id').eq('teacher_id', user.id),
+      ]);
+      const allowedSet = new Set((directSt || []).map((s) => String(s.id)));
+      const myClsIds = (myCls || []).map((c) => c.id);
+      if (myClsIds.length > 0) {
+        const { data: csRows } = await db
+          .from('class_students')
+          .select('student_id')
+          .in('class_id', myClsIds);
+        (csRows || []).forEach((r) => allowedSet.add(String(r.student_id)));
+      }
+      pendingRegularRequests = pendingRegularRequests.filter((r) =>
+        allowedSet.has(String(r.studentId))
+      );
+    }
+
     return NextResponse.json({
       schedules: enrichedSchedules,
       bookings: bookingList,
       rescheduleRequests,
+      clinicRegulars: sharedScoreStore.clinicRegulars || {},
+      pendingRegularRequests,
+      operatingHours: getEffectiveOperatingHours(sharedScoreStore),
+      dutySchedule: getEffectiveDutySchedule(sharedScoreStore),
     });
   } catch (err) {
     console.error('clinic schedules GET error:', err);
@@ -443,6 +522,69 @@ export async function POST(req) {
       }
 
       insertedSchedules.push(normalizeClinicSchedule(inserted));
+    }
+
+    // ⭐ 고정 클리닉(clinicRegulars)이 등록된 대상 학생들은 새 일정에 자동으로 고정 예약 생성
+    try {
+      const store = await loadScoreStore(db).catch(() => ({ clinicRegulars: {} }));
+      const regulars = store?.clinicRegulars || {};
+      const regularStudentIds = Object.keys(regulars);
+      if (regularStudentIds.length > 0 && insertedSchedules.length > 0) {
+        const [{ data: stRows }, { data: csRows }, { data: clsRows }] = await Promise.all([
+          db.from('users').select('id, teacher_id').in('id', regularStudentIds).eq('role', 'STUDENT'),
+          db.from('class_students').select('student_id, class_id').in('student_id', regularStudentIds),
+          db.from('classes').select('id, teacher_id'),
+        ]);
+        const clsTeacherMap = new Map((clsRows || []).map((c) => [String(c.id), c.teacher_id ? String(c.teacher_id) : null]));
+        const stClassesMap = new Map();
+        (csRows || []).forEach((r) => {
+          const sid = String(r.student_id);
+          if (!stClassesMap.has(sid)) stClassesMap.set(sid, []);
+          stClassesMap.get(sid).push(String(r.class_id));
+        });
+
+        const autoInserts = [];
+        for (const sched of insertedSchedules) {
+          const schedWeekday = getWeekdayIndexFromDate(sched.date);
+          const tType = sched.target_type || (sched.target_class_id ? 'CLASS' : 'TEACHER_STUDENTS');
+          const tClassSet = new Set(
+            [...(sched.target_class_ids || []), sched.target_class_id].filter(Boolean).map(String)
+          );
+          const tStudentSet = new Set((sched.target_student_ids || []).map(String));
+
+          for (const st of stRows || []) {
+            const reg = regulars[st.id];
+            if (!reg || Number(reg.weekday) !== schedWeekday || !reg.startTime) continue;
+
+            const myCids = stClassesMap.get(String(st.id)) || [];
+            const myTids = new Set(
+              [st.teacher_id ? String(st.teacher_id) : null, ...myCids.map((cid) => clsTeacherMap.get(cid))].filter(Boolean)
+            );
+            let eligible = true;
+            if (tType === 'CLASS') eligible = myCids.some((cid) => tClassSet.has(cid));
+            else if (tType === 'STUDENTS') eligible = tStudentSet.has(String(st.id));
+            else if (tType === 'TEACHER_STUDENTS') eligible = !sched.teacher_id || myTids.has(String(sched.teacher_id));
+            if (!eligible) continue;
+
+            const purposeCode = normalizeClinicPurpose(reg.purpose);
+            const purposeInfo = getClinicPurposeInfo(purposeCode);
+            autoInserts.push({
+              schedule_id: sched.id,
+              student_id: st.id,
+              start_time: reg.startTime,
+              end_time: computeArrivalEndTime(reg.startTime, sched.end_time),
+              status: 'BOOKED',
+              subject: purposeInfo.label,
+              memo: mergeBookingMeta(null, { purpose: purposeCode, is_main: true }),
+            });
+          }
+        }
+        if (autoInserts.length > 0) {
+          await db.from('clinic_bookings').insert(autoInserts);
+        }
+      }
+    } catch (autoErr) {
+      console.warn('Auto-populate regular clinic bookings warning:', autoErr);
     }
 
     // 푸시 알림 전송 옵션이 켜진 경우

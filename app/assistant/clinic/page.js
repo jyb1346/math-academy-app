@@ -10,6 +10,8 @@ import {
   formatPhoneDisplay,
   generateTimePoints,
   generateTimeIntervals,
+  getClinicPurposeInfo,
+  CLINIC_PURPOSE_LIST,
 } from '@/lib/clinicUtils';
 
 function formatHHMMFromIso(iso) {
@@ -28,6 +30,7 @@ export default function AssistantClinicPage() {
   const [today, setToday] = useState('');
   const [todayLabel, setTodayLabel] = useState('');
   const [schedules, setSchedules] = useState([]);
+  const [hourlyOccupancy, setHourlyOccupancy] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [activeStudents, setActiveStudents] = useState([]);
 
@@ -43,16 +46,19 @@ export default function AssistantClinicPage() {
   const [detailMemoDraft, setDetailMemoDraft] = useState('');
   const [savingMemo, setSavingMemo] = useState(false);
   const [detailStartTime, setDetailStartTime] = useState('');
-  const [detailEndTime, setDetailEndTime] = useState('');
   const [savingTime, setSavingTime] = useState(false);
+  const [detailTestScore, setDetailTestScore] = useState('');
+  const [detailTestNote, setDetailTestNote] = useState('');
+  const [detailWrongVariantDone, setDetailWrongVariantDone] = useState(false);
+  const [savingScore, setSavingScore] = useState(false);
 
-  // 오늘 현장 대리 등록 모달 상태
+  // 오늘 현장 대리 등록 모달 상태 (도착 시간 + 목적)
   const [showAddModal, setShowAddModal] = useState(false);
   const [addScheduleId, setAddScheduleId] = useState('');
   const [addStudentId, setAddStudentId] = useState('');
   const [addStudentSearch, setAddStudentSearch] = useState('');
   const [addStartTime, setAddStartTime] = useState('16:00');
-  const [addEndTime, setAddEndTime] = useState('18:00');
+  const [addPurpose, setAddPurpose] = useState('TEST');
   const [addingBooking, setAddingBooking] = useState(false);
 
   useEffect(() => {
@@ -65,20 +71,20 @@ export default function AssistantClinicPage() {
       if (isInitial) setLoading(true);
       else setRefreshing(true);
 
-      const res = await fetch('/api/clinic/assistant/today');
+      const res = await fetch('/api/clinic/assistant/today', { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '조회 실패');
 
       setToday(data.today || '');
       setTodayLabel(data.todayLabel || '');
       setSchedules(data.schedules || []);
+      setHourlyOccupancy(data.hourlyOccupancy || []);
       setBookings(data.bookings || []);
       setActiveStudents(data.activeStudents || []);
 
       if ((data.schedules || []).length > 0) {
         setAddScheduleId((prev) => prev || data.schedules[0].id);
         setAddStartTime((prev) => prev || data.schedules[0].start_time || '16:00');
-        setAddEndTime((prev) => prev || data.schedules[0].end_time || '18:00');
       }
     } catch (err) {
       console.error('Assistant clinic fetch error:', err);
@@ -111,6 +117,18 @@ export default function AssistantClinicPage() {
     init();
   }, [router, fetchTodayClinic]);
 
+  // 🔄 20초 주기 백그라운드 자동 동기화 (조교 여러 명·로비 키오스크·선생님 화면 실시간 일치)
+  // 단, 상세 팝업이나 현장 등록 모달이 열려 있거나 탭이 비활성 상태일 때는 입력 방해를 막기 위해 건너뜀
+  useEffect(() => {
+    if (!user) return;
+    const syncTimer = setInterval(() => {
+      if (detailBookingId || showAddModal) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchTodayClinic(false);
+    }, 20000);
+    return () => clearInterval(syncTimer);
+  }, [user, detailBookingId, showAddModal, fetchTodayClinic]);
+
   // 현재 KST 분 & 시각 라벨
   const currentKstMins = useMemo(() => {
     const kst = new Date(liveNow.getTime() + 9 * 60 * 60 * 1000);
@@ -130,7 +148,7 @@ export default function AssistantClinicPage() {
       const durationMins = Math.max(0, endM - startM);
 
       let liveCategory = 'UPCOMING'; // 'LATE' | 'PRESENT' | 'UPCOMING' | 'DONE'
-      let remainingMins = null;
+      let elapsedMins = 0;
       let lateMins = 0;
 
       if (b.status === 'ABSENT' || b.departed_at) {
@@ -139,11 +157,12 @@ export default function AssistantClinicPage() {
         liveCategory = 'PRESENT';
         if (b.attended_at) {
           const attendedMs = new Date(b.attended_at).getTime();
-          const elapsedMins =
-            Math.floor((liveNow.getTime() - attendedMs) / 60000) - (b.total_pause_minutes || 0);
-          remainingMins = durationMins - elapsedMins;
+          elapsedMins = Math.max(
+            0,
+            Math.floor((liveNow.getTime() - attendedMs) / 60000) - (b.total_pause_minutes || 0)
+          );
         } else {
-          remainingMins = endM - currentKstMins;
+          elapsedMins = Math.max(0, currentKstMins - startM);
         }
       } else {
         if (currentKstMins >= startM + 5) {
@@ -160,7 +179,7 @@ export default function AssistantClinicPage() {
         endM,
         durationMins,
         liveCategory,
-        remainingMins,
+        elapsedMins,
         lateMins,
       };
     });
@@ -187,7 +206,7 @@ export default function AssistantClinicPage() {
     () =>
       classifiedBookings
         .filter((b) => b.liveCategory === 'PRESENT')
-        .sort((a, b) => (a.remainingMins ?? 999) - (b.remainingMins ?? 999)),
+        .sort((a, b) => (b.elapsedMins || 0) - (a.elapsedMins || 0)),
     [classifiedBookings]
   );
 
@@ -219,28 +238,22 @@ export default function AssistantClinicPage() {
     const intervals = generateTimeIntervals(minutesToTime(minStart), minutesToTime(maxEnd), 30);
 
     return intervals.map((slot) => {
+      // 도착 시간 기준 해당 30분 구간에 오는 학생만 1번씩 표시 (귀가 시간은 분량 완료 시 하원 처리)
       const slotBookings = searchedBookings.filter(
-        (b) => b.startM < slot.endMins && b.endM > slot.startMins
+        (b) => b.startM >= slot.startMins && b.startM < slot.endMins
       );
 
-      const starting = slotBookings.filter((b) => b.startM === slot.startMins);
-      const ending = slotBookings.filter((b) => b.endM === slot.endMins);
-
-      // 정렬: 이번 타임 등원 학생 -> 재실 학생 -> 귀가 학생 순 (동일 그룹 내 가나다순)
-      const sorted = [...slotBookings].sort((a, b) => {
-        const aScore = a.startM === slot.startMins ? 0 : a.endM === slot.endMins ? 2 : 1;
-        const bScore = b.startM === slot.startMins ? 0 : b.endM === slot.endMins ? 2 : 1;
-        if (aScore !== bScore) return aScore - bScore;
-        return (a.student?.name || '').localeCompare(b.student?.name || '', 'ko');
-      });
+      const sorted = [...slotBookings].sort((a, b) =>
+        (a.student?.name || '').localeCompare(b.student?.name || '', 'ko')
+      );
 
       const isCurrentSlot = currentKstMins >= slot.startMins && currentKstMins < slot.endMins;
 
       return {
         ...slot,
         bookings: sorted,
-        startingCount: starting.length,
-        endingCount: ending.length,
+        startingCount: sorted.length,
+        endingCount: 0,
         isCurrentSlot,
       };
     });
@@ -256,11 +269,44 @@ export default function AssistantClinicPage() {
     setDetailBookingId(booking.id);
     setDetailMemoDraft(booking.assistant_memo || '');
     setDetailStartTime(booking.start_time || '');
-    setDetailEndTime(booking.end_time || '');
+    setDetailTestScore(booking.test_score || '');
+    setDetailTestNote(booking.test_note || '');
+    setDetailWrongVariantDone(Boolean(booking.wrong_variant_done));
   };
 
-  // 예약 PATCH 공용 헬퍼
+  // 예약 PATCH 공용 헬퍼 (⚡ 0초 낙관적 업데이트: 누르자마자 화면 즉시 반영 + 실패 시 원복)
   const handlePatchBooking = async (bookingId, patchPayload) => {
+    let prevSnapshot = null;
+    setBookings((prev) => {
+      prevSnapshot = prev;
+      return prev.map((b) => {
+        if (b.id !== bookingId) return b;
+        const next = { ...b };
+        if (patchPayload.status !== undefined) {
+          next.status = patchPayload.status;
+          if (patchPayload.status === 'BOOKED') {
+            next.attended_at = null;
+            next.departed_at = null;
+          } else if (patchPayload.status === 'ABSENT') {
+            next.attended_at = null;
+            next.departed_at = null;
+          }
+        }
+        if (patchPayload.attended_at !== undefined) next.attended_at = patchPayload.attended_at;
+        if (patchPayload.departed_at !== undefined) next.departed_at = patchPayload.departed_at;
+        if (patchPayload.start_time !== undefined) next.start_time = patchPayload.start_time;
+        if (patchPayload.end_time !== undefined) next.end_time = patchPayload.end_time;
+        if (patchPayload.assistant_memo !== undefined) next.assistant_memo = patchPayload.assistant_memo;
+        if (patchPayload.purpose !== undefined) next.purpose = patchPayload.purpose;
+        if (patchPayload.test_score !== undefined) next.test_score = patchPayload.test_score;
+        if (patchPayload.test_note !== undefined) next.test_note = patchPayload.test_note;
+        if (patchPayload.wrong_variant_done !== undefined) {
+          next.wrong_variant_done = Boolean(patchPayload.wrong_variant_done);
+        }
+        return next;
+      });
+    });
+
     try {
       const res = await fetch(`/api/clinic/bookings/${bookingId}`, {
         method: 'PATCH',
@@ -283,12 +329,20 @@ export default function AssistantClinicPage() {
                 assistant_memo: data.booking?.assistant_memo ?? b.assistant_memo,
                 assistant_memo_by: data.booking?.assistant_memo_by ?? b.assistant_memo_by,
                 assistant_memo_at: data.booking?.assistant_memo_at ?? b.assistant_memo_at,
+                purpose: data.booking?.purpose ?? b.purpose,
+                test_score: data.booking?.test_score ?? b.test_score,
+                test_note: data.booking?.test_note ?? b.test_note,
+                wrong_variant_done:
+                  data.booking?.wrong_variant_done !== undefined
+                    ? data.booking.wrong_variant_done
+                    : b.wrong_variant_done,
               }
             : b
         )
       );
       return true;
     } catch (err) {
+      if (prevSnapshot) setBookings(prevSnapshot);
       alert(`처리 실패: ${err.message}`);
       return false;
     }
@@ -307,6 +361,26 @@ export default function AssistantClinicPage() {
     }
   };
 
+  // 상세 모달: 테스트 점수 & 오답+변형문제 완료 저장 (선생님 과제표 내부 자동 연동)
+  const handleSaveDetailScore = async (overrideWrongDone = null) => {
+    if (!detailBooking) return;
+    const nextWrongDone =
+      overrideWrongDone !== null ? Boolean(overrideWrongDone) : Boolean(detailWrongVariantDone);
+    try {
+      setSavingScore(true);
+      const ok = await handlePatchBooking(detailBooking.id, {
+        test_score: detailTestScore,
+        test_note: detailTestNote,
+        wrong_variant_done: nextWrongDone,
+      });
+      if (ok && overrideWrongDone === null) {
+        alert('✅ 클리닉 테스트 점수가 저장되어 담당 선생님 과제표(내부)에 기록되었습니다.');
+      }
+    } finally {
+      setSavingScore(false);
+    }
+  };
+
   // 상세 모달: 인계 메모 저장
   const handleSaveDetailMemo = async () => {
     if (!detailBooking) return;
@@ -321,32 +395,27 @@ export default function AssistantClinicPage() {
     }
   };
 
-  // 상세 모달: 당일 시간 수정 저장
+  // 상세 모달: 당일 도착 시간 수정 저장
   const handleSaveDetailTime = async () => {
-    if (!detailBooking) return;
-    if (timeToMinutes(detailEndTime) <= timeToMinutes(detailStartTime)) {
-      return alert('종료 시간은 시작 시간보다 늦어야 합니다.');
-    }
+    if (!detailBooking || !detailStartTime) return;
     try {
       setSavingTime(true);
+      const nextEnd = minutesToTime(timeToMinutes(detailStartTime) + 30);
       const ok = await handlePatchBooking(detailBooking.id, {
         startTime: detailStartTime,
-        endTime: detailEndTime,
+        endTime: nextEnd,
       });
-      if (ok) alert('클리닉 시간이 변경되었습니다.');
+      if (ok) alert('클리닉 도착 시간이 변경되었습니다.');
     } finally {
       setSavingTime(false);
     }
   };
 
-  // 오늘 현장 대리 등록
+  // 오늘 현장 대리 등록 (도착 시간 + 방문 목적)
   const handleAddOnSiteBooking = async (e) => {
     e.preventDefault();
-    if (!addScheduleId || !addStudentId) {
-      return alert('일정과 학생을 선택해 주세요.');
-    }
-    if (timeToMinutes(addEndTime) <= timeToMinutes(addStartTime)) {
-      return alert('종료 시간은 시작 시간보다 늦어야 합니다.');
+    if (!addScheduleId || !addStudentId || !addStartTime) {
+      return alert('일정, 학생, 도착 시간을 선택해 주세요.');
     }
     try {
       setAddingBooking(true);
@@ -354,10 +423,11 @@ export default function AssistantClinicPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode: 'ARRIVAL',
           scheduleId: addScheduleId,
           studentId: addStudentId,
           startTime: addStartTime,
-          endTime: addEndTime,
+          purpose: addPurpose,
         }),
       });
       const data = await res.json();
@@ -407,6 +477,10 @@ export default function AssistantClinicPage() {
                 <span className="text-xs font-black px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
                   {todayLabel || today}
                 </span>
+                <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>20초 자동동기화</span>
+                </span>
               </div>
               <p className="text-[11px] font-bold text-slate-500">
                 {user?.name || '조교'} · 현재 <span className="font-mono text-slate-800">{currentClockLabel}</span>
@@ -425,7 +499,7 @@ export default function AssistantClinicPage() {
                   const first = schedules[0];
                   setAddScheduleId(first.id);
                   setAddStartTime(first.start_time || '16:00');
-                  setAddEndTime(first.end_time || '18:00');
+                  setAddPurpose('TEST');
                   setShowAddModal(true);
                 }}
                 className="px-3 py-1.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition cursor-pointer"
@@ -474,6 +548,34 @@ export default function AssistantClinicPage() {
           </div>
         ) : (
           <>
+            {/* 0️⃣ 시간대별 등원 예정 인원 + 현재 실제 재실 인원 요약 바 */}
+            {hourlyOccupancy.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2 shadow-2xs">
+                <span className="text-xs font-black px-2.5 py-1 rounded-xl bg-emerald-600 text-white shrink-0">
+                  🟢 현재 실제 재실: {presentBookings.length}명
+                </span>
+                <span className="text-xs font-black text-indigo-900 shrink-0">
+                  🕒 시간대별 등원 예정:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {hourlyOccupancy.map((h) => (
+                    <span
+                      key={h.hour}
+                      className={`text-xs font-black px-2.5 py-1 rounded-xl border tabular-nums ${
+                        h.arrivals >= 6
+                          ? 'bg-rose-50 text-rose-800 border-rose-200'
+                          : h.arrivals > 0
+                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                          : 'bg-slate-50 text-slate-400 border-slate-200'
+                      }`}
+                    >
+                      {h.hourLabel} <span className="ml-0.5">{h.arrivals}명</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 1️⃣ 상단 1줄 알림 바: 미등원(지각) 학생 (클릭 시 전화/상세 팝업 즉시 오픈) */}
             {lateBookings.length > 0 && (
               <div className="bg-rose-50/90 border border-rose-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
@@ -499,55 +601,40 @@ export default function AssistantClinicPage() {
               </div>
             )}
 
-            {/* 2️⃣ 상단 1줄 슬림 바: 현재 재실 중 카운트다운 */}
+            {/* 2️⃣ 상단 1줄 슬림 바: 현재 재실 중 (등원 경과 시간) */}
             {presentBookings.length > 0 && (
               <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black text-emerald-900 shrink-0">
                   🟢 현재 재실 중 ({presentBookings.length}명):
                 </span>
                 <div className="flex flex-wrap gap-1.5">
-                  {presentBookings.map((b) => {
-                    const isOver = b.remainingMins !== null && b.remainingMins <= 0;
-                    return (
-                      <div
-                        key={b.id}
-                        className={`px-2.5 py-1 rounded-xl border text-xs font-black flex items-center gap-1.5 shadow-2xs ${
-                          isOver
-                            ? 'bg-amber-50 border-amber-300 text-amber-950'
-                            : 'bg-white border-emerald-300 text-emerald-950'
-                        }`}
+                  {presentBookings.map((b) => (
+                    <div
+                      key={b.id}
+                      className="px-2.5 py-1 rounded-xl border text-xs font-black flex items-center gap-1.5 shadow-2xs bg-white border-emerald-300 text-emerald-950"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openDetailModal(b)}
+                        className="hover:underline cursor-pointer"
                       >
-                        <button
-                          type="button"
-                          onClick={() => openDetailModal(b)}
-                          className="hover:underline cursor-pointer"
-                        >
-                          {b.student?.name}
-                        </button>
-                        <span
-                          className={`text-[10.5px] font-extrabold tabular-nums ${
-                            isOver ? 'text-rose-600' : 'text-emerald-700'
-                          }`}
-                        >
-                          {isOver
-                            ? '하원시간 도달'
-                            : b.remainingMins !== null
-                            ? `남은 ${formatDurationLabel(b.remainingMins)}`
-                            : ''}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handlePatchBooking(b.id, { departed_at: new Date().toISOString() })
-                          }
-                          className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-900 text-white cursor-pointer"
-                          title="하원 체크"
-                        >
-                          하원
-                        </button>
-                      </div>
-                    );
-                  })}
+                        {b.student?.name}
+                      </button>
+                      <span className="text-[10.5px] font-extrabold tabular-nums text-emerald-700">
+                        ⏱️ {formatDurationLabel(b.elapsedMins || 0)} 경과
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePatchBooking(b.id, { departed_at: new Date().toISOString() })
+                        }
+                        className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-slate-800 hover:bg-slate-900 text-white cursor-pointer"
+                        title="하원 체크"
+                      >
+                        하원
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -625,20 +712,8 @@ export default function AssistantClinicPage() {
                       </span>
 
                       <span className="text-[11px] font-black px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100 tabular-nums">
-                        재실: {slot.bookings.length}명
+                        등원 예정: {slot.bookings.length}명
                       </span>
-
-                      {slot.startingCount > 0 && (
-                        <span className="text-[11px] font-black px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 tabular-nums">
-                          🟢 +{slot.startingCount} 등원
-                        </span>
-                      )}
-
-                      {slot.endingCount > 0 && (
-                        <span className="text-[11px] font-black px-2 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 tabular-nums">
-                          🔴 -{slot.endingCount} 귀가
-                        </span>
-                      )}
                     </div>
 
                     {/* 우측: 해당 시간대 학생 알약 카드들 */}
@@ -672,31 +747,47 @@ export default function AssistantClinicPage() {
                               title="클릭하여 출석 체크 / 우측 상세 버튼으로 전화·숙제·메모 확인"
                               className={`text-xs px-2.5 py-1.5 rounded-xl font-bold border flex items-center gap-1.5 shadow-2xs transition cursor-pointer select-none hover:ring-2 hover:ring-emerald-400/50 active:scale-[0.98] ${cardStyle}`}
                             >
-                              {/* 등원 / 귀가 / 재실 뱃지 */}
-                              {isStarting && isEnding ? (
-                                <span className="bg-amber-500 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
-                                  등원·귀가
-                                </span>
-                              ) : isStarting ? (
-                                <span className="bg-emerald-600 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
-                                  🟢 등원
-                                </span>
-                              ) : isEnding ? (
-                                <span className="bg-rose-500 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
-                                  🔴 귀가
-                                </span>
-                              ) : (
-                                <span className="bg-slate-100 text-slate-500 text-[9.5px] px-1.5 py-0.5 rounded font-bold shrink-0">
-                                  재실
-                                </span>
-                              )}
+                              {/* 상태 뱃지 (임의 귀가시간 없음 — 분량 완료 후 하원) */}
+                              <span className="bg-emerald-600 text-white text-[9.5px] px-1.5 py-0.5 rounded font-black shrink-0">
+                                🟢 {b.start_time}
+                              </span>
 
                               <span className="font-extrabold text-slate-900">
                                 👤 {b.student?.name || '학생'}
                               </span>
+                              {(() => {
+                                const pInfo = getClinicPurposeInfo(b.purpose || b.subject);
+                                return (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.5 rounded font-black border shrink-0 ${pInfo.badgeClass}`}
+                                  >
+                                    {pInfo.emoji} {pInfo.label}
+                                  </span>
+                                );
+                              })()}
+                              {b.is_main && (
+                                <span className="text-[9.5px] px-1 py-0.5 rounded bg-indigo-50 text-indigo-700 font-black">
+                                  고정
+                                </span>
+                              )}
                               <span className="text-[10.5px] text-slate-400 font-mono font-semibold">
-                                ({b.start_time}~{b.end_time})
+                                ({b.start_time})
                               </span>
+
+                              {/* 테스트 점수 / 오답+변형 완료 미니 표시 */}
+                              {b.test_score && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-black">
+                                  {b.test_score}
+                                </span>
+                              )}
+                              {b.wrong_variant_done && (
+                                <span
+                                  title="틀린문항 + 변형문제 완료"
+                                  className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-black"
+                                >
+                                  오답✓
+                                </span>
+                              )}
 
                               {/* 숙제/메모 미니 표시 */}
                               {hasHw && (
@@ -790,7 +881,17 @@ export default function AssistantClinicPage() {
                                 </div>
                               </td>
                               <td className="p-3 font-mono font-bold text-indigo-700 whitespace-nowrap">
-                                {b.start_time} ~ {b.end_time}
+                                <div className="flex items-center gap-1.5">
+                                  <span>{b.start_time} 도착</span>
+                                  {(() => {
+                                    const pInfo = getClinicPurposeInfo(b.purpose || b.subject);
+                                    return (
+                                      <span className={`text-[10px] font-sans px-1.5 py-0.5 rounded border font-black ${pInfo.badgeClass}`}>
+                                        {pInfo.emoji} {pInfo.label}
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
                               </td>
                               <td className="p-3 whitespace-nowrap">
                                 {b.departed_at ? (
@@ -911,7 +1012,8 @@ export default function AssistantClinicPage() {
                   ))}
                 </div>
                 <p className="text-xs font-bold text-slate-500 mt-1">
-                  ⏰ {detailBooking.start_time} ~ {detailBooking.end_time} ({formatDurationLabel(detailBooking.durationMins)})
+                  ⏰ {detailBooking.start_time} 도착 ({getClinicPurposeInfo(detailBooking.purpose || detailBooking.subject).emoji}{' '}
+                  {getClinicPurposeInfo(detailBooking.purpose || detailBooking.subject).label})
                   {detailBooking.student?.teacher_name ? ` · 담당 ${detailBooking.student.teacher_name}T` : ''}
                   {detailBooking.attended_at ? ` · 등원 ${formatHHMMFromIso(detailBooking.attended_at)}` : ''}
                   {detailBooking.departed_at ? ` · 하원 ${formatHHMMFromIso(detailBooking.departed_at)}` : ''}
@@ -1011,6 +1113,76 @@ export default function AssistantClinicPage() {
               </button>
             </div>
 
+            {/* 2-B. 방문 목적 변경 + 📝 클리닉 테스트 점수 & 오답·변형문제 완료 (과제표 내부 연동) */}
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-black text-indigo-950">
+                  📝 클리닉 테스트 점수 & 오답·변형 완료 (과제표 내부 기록)
+                </span>
+                <div className="flex items-center gap-1">
+                  {CLINIC_PURPOSE_LIST.map((p) => {
+                    const active = (detailBooking.purpose || 'TEST') === p.code;
+                    return (
+                      <button
+                        key={p.code}
+                        type="button"
+                        onClick={() => handlePatchBooking(detailBooking.id, { purpose: p.code })}
+                        className={`text-[10.5px] px-2 py-0.5 rounded-lg font-black border cursor-pointer ${
+                          active
+                            ? 'bg-indigo-600 text-white border-indigo-700'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-indigo-50'
+                        }`}
+                      >
+                        {p.emoji} {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={detailTestScore}
+                  onChange={(e) => setDetailTestScore(e.target.value)}
+                  placeholder="점수 입력 (예: 85점 또는 12/15)"
+                  className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-black text-slate-900 focus:border-indigo-500 focus:outline-hidden"
+                />
+                <input
+                  type="text"
+                  value={detailTestNote}
+                  onChange={(e) => setDetailTestNote(e.target.value)}
+                  placeholder="테스트명/단원 메모 (선택)"
+                  className="bg-white border border-indigo-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:border-indigo-500 focus:outline-hidden"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="flex items-center gap-2 text-xs font-black text-indigo-950 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={detailWrongVariantDone}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setDetailWrongVariantDone(next);
+                      handleSaveDetailScore(next);
+                    }}
+                    className="w-4 h-4 accent-emerald-600 rounded"
+                  />
+                  <span>✅ 틀린문항 + 변형문제 풀이 완료</span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={savingScore}
+                  onClick={() => handleSaveDetailScore(null)}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs cursor-pointer"
+                >
+                  {savingScore ? '저장 중...' : '점수 저장 (과제표 반영)'}
+                </button>
+              </div>
+            </div>
+
             {/* 3. 미완료 숙제 목록 (읽기 전용) */}
             <div className="bg-rose-50/50 border border-rose-200/80 rounded-2xl p-3 space-y-1.5">
               <div className="text-xs font-black text-rose-900">
@@ -1063,23 +1235,15 @@ export default function AssistantClinicPage() {
               </div>
             </div>
 
-            {/* 5. 당일 시간 수정 */}
+            {/* 5. 당일 도착 시간 수정 */}
             <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-black text-slate-600">⏰ 당일 시간 수정:</span>
+              <span className="text-xs font-black text-slate-600">⏰ 당일 도착 시간 수정:</span>
               <div className="flex items-center gap-1.5">
                 <input
                   type="time"
                   step="1800"
                   value={detailStartTime}
                   onChange={(e) => setDetailStartTime(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold"
-                />
-                <span className="text-slate-400 font-bold">~</span>
-                <input
-                  type="time"
-                  step="1800"
-                  value={detailEndTime}
-                  onChange={(e) => setDetailEndTime(e.target.value)}
                   className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold"
                 />
                 <button
@@ -1164,37 +1328,33 @@ export default function AssistantClinicPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-extrabold text-slate-600 mb-1">시작 시간</label>
+                <label className="block text-xs font-extrabold text-slate-600 mb-1">도착 시간 (30분 단위)</label>
                 <select
                   value={addStartTime}
                   onChange={(e) => setAddStartTime(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"
                 >
                   {generateTimePoints(
-                    schedules.find((s) => s.id === addScheduleId)?.start_time || '10:00',
+                    schedules.find((s) => s.id === addScheduleId)?.start_time || '14:00',
                     schedules.find((s) => s.id === addScheduleId)?.end_time || '22:00',
                     30
                   ).map((t) => (
                     <option key={t} value={t}>
-                      {t}
+                      {t} 도착
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-extrabold text-slate-600 mb-1">종료 시간</label>
+                <label className="block text-xs font-extrabold text-slate-600 mb-1">방문 목적</label>
                 <select
-                  value={addEndTime}
-                  onChange={(e) => setAddEndTime(e.target.value)}
+                  value={addPurpose}
+                  onChange={(e) => setAddPurpose(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"
                 >
-                  {generateTimePoints(
-                    schedules.find((s) => s.id === addScheduleId)?.start_time || '10:00',
-                    schedules.find((s) => s.id === addScheduleId)?.end_time || '22:00',
-                    30
-                  ).map((t) => (
-                    <option key={t} value={t}>
-                      {t}
+                  {CLINIC_PURPOSE_LIST.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.emoji} {p.label}
                     </option>
                   ))}
                 </select>

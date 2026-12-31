@@ -12,6 +12,10 @@ import {
   getWeekRange,
   getNowKSTDateAndTime,
   MIN_WEEKLY_CLINIC_MINUTES,
+  normalizeClinicPurpose,
+  getClinicPurposeInfo,
+  computeArrivalEndTime,
+  mergeBookingMeta,
 } from '@/lib/clinicUtils';
 
 // POST /api/clinic/bookings — 클리닉 시간 예약 신청 (다중 분리 구간 + 주간 다중 요일 일괄 신청 지원)
@@ -31,6 +35,8 @@ export async function POST(req) {
       startTime,
       endTime,
       subject = '',
+      purpose = '',
+      isMain = false,
       memo = '',
     } = body;
 
@@ -38,7 +44,117 @@ export async function POST(req) {
     const isStudent = user.role === 'STUDENT';
     const isAssistant = user.role === 'ASSISTANT';
     const targetStudentId = isStudent ? user.id : studentId || user.id;
-    const { todayStr } = getNowKSTDateAndTime();
+    const { todayStr, nowTimeStr } = getNowKSTDateAndTime();
+
+    // =========================================================================
+    // 🎯 개편 모드 ('ARRIVAL'): 요일 + 도착 시간(30분 단위) + 방문 목적(테스트/보충/자습) 단일 신청
+    // =========================================================================
+    if (mode === 'ARRIVAL') {
+      if (!scheduleId || !startTime) {
+        return NextResponse.json({ error: '클리닉 요일과 도착 시간을 선택해 주세요.' }, { status: 400 });
+      }
+      const { data: sched, error: schedErr } = await db
+        .from('clinic_schedules')
+        .select('*')
+        .eq('id', scheduleId)
+        .single();
+      if (schedErr || !sched) {
+        return NextResponse.json({ error: '존재하지 않는 클리닉 일정입니다.' }, { status: 404 });
+      }
+      if (isStudent && !sched.is_active) {
+        return NextResponse.json({ error: '마감된 클리닉 일정입니다.' }, { status: 400 });
+      }
+      if (isAssistant && sched.date !== todayStr) {
+        return NextResponse.json({ error: '조교는 오늘 날짜의 클리닉만 등록할 수 있습니다.' }, { status: 403 });
+      }
+      if (
+        user.role === 'TEACHER' &&
+        sched.teacher_id &&
+        String(sched.teacher_id) !== String(user.id) &&
+        sched.target_type !== 'ALL'
+      ) {
+        return NextResponse.json({ error: '본인이 개설한 클리닉 일정만 배정할 수 있습니다.' }, { status: 403 });
+      }
+
+      const startMins = timeToMinutes(startTime);
+      const schedStartMins = timeToMinutes(sched.start_time);
+      const schedEndMins = timeToMinutes(sched.end_time);
+      if (startMins < schedStartMins || startMins >= schedEndMins) {
+        return NextResponse.json(
+          { error: `운영 시간(${sched.start_time}~${sched.end_time}) 내의 도착 시간을 선택해 주세요.` },
+          { status: 400 }
+        );
+      }
+      if (isStudent && sched.date === todayStr && startMins < timeToMinutes(nowTimeStr)) {
+        return NextResponse.json(
+          { error: '이미 지나간 시간은 신청할 수 없습니다. 현재 시각 이후의 시간을 선택해 주세요.' },
+          { status: 400 }
+        );
+      }
+
+      const computedEndTime = computeArrivalEndTime(startTime, sched.end_time);
+      const { data: existingBookings } = await db
+        .from('clinic_bookings')
+        .select('*')
+        .eq('schedule_id', scheduleId)
+        .neq('status', 'CANCELLED');
+
+      const alreadySameDay = (existingBookings || []).find(
+        (b) => String(b.student_id) === String(targetStudentId) && b.start_time === startTime
+      );
+      if (alreadySameDay) {
+        return NextResponse.json(
+          { error: '이미 해당 요일·시간에 신청되어 있습니다.' },
+          { status: 400 }
+        );
+      }
+
+      if (sched.max_capacity && sched.max_capacity > 0) {
+        const cap = checkMultipleRangesCapacity(
+          [{ startTime, endTime: computedEndTime }],
+          existingBookings || [],
+          sched.max_capacity,
+          targetStudentId
+        );
+        if (cap.isFull) {
+          return NextResponse.json(
+            { error: `선택하신 시간대(${startTime})는 정원(${sched.max_capacity}명) 마감되었습니다.` },
+            { status: 400 }
+          );
+        }
+      }
+
+      const purposeCode = normalizeClinicPurpose(purpose || subject);
+      const purposeInfo = getClinicPurposeInfo(purposeCode);
+      const insertPayload = {
+        schedule_id: scheduleId,
+        student_id: targetStudentId,
+        start_time: startTime,
+        end_time: computedEndTime,
+        status: 'BOOKED',
+        subject: purposeInfo.label,
+        memo: mergeBookingMeta(null, {
+          purpose: purposeCode,
+          is_main: Boolean(isMain),
+          ...(memo ? { note: String(memo).trim() } : {}),
+        }),
+      };
+
+      const { data: inserted, error: insErr } = await db
+        .from('clinic_bookings')
+        .insert([insertPayload])
+        .select('*')
+        .single();
+      if (insErr) {
+        return NextResponse.json({ error: insErr.message }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        ok: true,
+        booking: inserted,
+        bookings: [inserted],
+      });
+    }
 
     // =========================================================================
     // 📅 주간 다중 요일 일괄 신청 모드 (학생이 월~일 중 여러 요일에 걸쳐 주 2시간 이상 신청)

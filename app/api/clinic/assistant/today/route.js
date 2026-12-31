@@ -2,12 +2,14 @@ import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { loadScoreStore, enrichStudentsWithProfiles } from '@/lib/scoreStore';
+import { ensureUpcomingAutoClinicSchedules } from '@/lib/clinicAutoEnsure';
 import { parseEvaluationRecord } from '@/lib/evalUtils';
 import {
   getNowKSTDateAndTime,
   normalizeClinicSchedule,
   parseBookingMeta,
   formatDateWithDayKo,
+  generateHourlyOccupancySummary,
 } from '@/lib/clinicUtils';
 
 // GET /api/clinic/assistant/today — 조교 전용: 오늘 요일(당일 KST) 클리닉 일정, 출결, 연락처(학생+학부모), 미완료 숙제 조회
@@ -18,6 +20,8 @@ export async function GET(req) {
   try {
     const db = getSupabaseAdmin(req);
     const { todayStr, currentTimeStr } = getNowKSTDateAndTime();
+    const preStore = await loadScoreStore(db).catch(() => ({}));
+    await ensureUpcomingAutoClinicSchedules(db, preStore);
 
     // 1. 오늘 날짜(KST) 클리닉 일정만 조회 (일반 강사는 본인 개설 일정만, 조교/원장/관리자는 전체)
     let schedQuery = db
@@ -175,6 +179,13 @@ export async function GET(req) {
         assistant_memo: meta.assistant_memo,
         assistant_memo_by: meta.assistant_memo_by,
         assistant_memo_at: meta.assistant_memo_at,
+        purpose: meta.purpose,
+        is_main: meta.is_main,
+        test_score: meta.test_score,
+        test_note: meta.test_note,
+        wrong_variant_done: meta.wrong_variant_done,
+        scored_by: meta.scored_by,
+        scored_at: meta.scored_at,
         student: st,
         incomplete_homeworks: incompleteHomeworkMap.get(b.student_id) || [],
       };
@@ -186,6 +197,12 @@ export async function GET(req) {
       if (tDiff !== 0) return tDiff;
       return (a.student?.name || '').localeCompare(b.student?.name || '', 'ko');
     });
+
+    // 오늘 전체 시간당 재실 인원 요약 계산
+    const minStart = schedules.length > 0 ? schedules.map((s) => s.start_time).sort()[0] : '14:00';
+    const maxEnd = schedules.length > 0 ? schedules.map((s) => s.end_time).sort().slice(-1)[0] : '22:00';
+    const hourlyOccupancy =
+      schedules.length > 0 ? generateHourlyOccupancySummary(minStart, maxEnd, bookings) : [];
 
     // 현장 대리 등록용 재원생 최소 명단 (민감정보 제외)
     const activeStudents = Array.from(studentMap.values())
@@ -213,6 +230,7 @@ export async function GET(req) {
         max_capacity: s.max_capacity,
         teacher_name: teacherNameMap.get(s.teacher_id) || '',
       })),
+      hourlyOccupancy,
       bookings,
       activeStudents,
     });

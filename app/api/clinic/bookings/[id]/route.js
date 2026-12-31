@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { getNowKSTDateAndTime, parseBookingMeta, mergeBookingMeta } from '@/lib/clinicUtils';
+import { loadScoreStore, saveScoreStore } from '@/lib/scoreStore';
+import { isStudentInTeacherScope } from '@/lib/teacherScope';
+import {
+  getNowKSTDateAndTime,
+  parseBookingMeta,
+  mergeBookingMeta,
+  normalizeClinicPurpose,
+  getClinicPurposeInfo,
+} from '@/lib/clinicUtils';
 
 // PATCH /api/clinic/bookings/[id] — 클리닉 예약 상태 변경(출석/결석/취소), 시간 수정, 조교 인계 메모 저장
 export async function PATCH(req, { params }) {
@@ -47,6 +55,16 @@ export async function PATCH(req, { params }) {
             { status: 403 }
           );
         }
+        // 공용(ALL) 클리닉에서는 본인 담당 학생 예약만 수정/취소 가능
+        if (!sched?.teacher_id) {
+          const inScope = await isStudentInTeacherScope(db, user.id, booking.student_id);
+          if (!inScope) {
+            return NextResponse.json(
+              { error: '공용 클리닉에서는 본인 담당 학생의 예약만 수정할 수 있습니다.' },
+              { status: 403 }
+            );
+          }
+        }
       }
     }
 
@@ -71,13 +89,44 @@ export async function PATCH(req, { params }) {
     if (body.startTime !== undefined) updateData.start_time = body.startTime;
     if (body.endTime !== undefined) updateData.end_time = body.endTime;
     if (body.subject !== undefined) updateData.subject = body.subject ? body.subject.trim() : null;
+
+    const metaPatch = {};
+    let hasMetaPatch = false;
+    if (body.purpose !== undefined) {
+      const pCode = normalizeClinicPurpose(body.purpose);
+      const pInfo = getClinicPurposeInfo(pCode);
+      updateData.subject = pInfo.label;
+      metaPatch.purpose = pCode;
+      hasMetaPatch = true;
+    }
     if (body.assistant_memo !== undefined) {
       const cleanNote = String(body.assistant_memo || '').trim();
-      updateData.memo = mergeBookingMeta(booking.memo, {
-        assistant_memo: cleanNote || null,
-        assistant_memo_by: cleanNote ? user.name || '조교' : null,
-        assistant_memo_at: cleanNote ? new Date().toISOString() : null,
-      });
+      metaPatch.assistant_memo = cleanNote || null;
+      metaPatch.assistant_memo_by = cleanNote ? user.name || '조교' : null;
+      metaPatch.assistant_memo_at = cleanNote ? new Date().toISOString() : null;
+      hasMetaPatch = true;
+    }
+    if (
+      body.test_score !== undefined ||
+      body.test_note !== undefined ||
+      body.wrong_variant_done !== undefined
+    ) {
+      if (body.test_score !== undefined) {
+        metaPatch.test_score = String(body.test_score ?? '').trim() || null;
+      }
+      if (body.test_note !== undefined) {
+        metaPatch.test_note = String(body.test_note ?? '').trim() || null;
+      }
+      if (body.wrong_variant_done !== undefined) {
+        metaPatch.wrong_variant_done = Boolean(body.wrong_variant_done);
+      }
+      metaPatch.scored_by = user.name || '조교';
+      metaPatch.scored_at = new Date().toISOString();
+      hasMetaPatch = true;
+    }
+
+    if (hasMetaPatch) {
+      updateData.memo = mergeBookingMeta(booking.memo, metaPatch);
     } else if (body.memo !== undefined) {
       updateData.memo = body.memo ? body.memo.trim() : null;
     }
@@ -168,16 +217,63 @@ export async function PATCH(req, { params }) {
       };
     }
 
-    return NextResponse.json({ booking: updated });
+    const parsedUpdatedMeta = parseBookingMeta(updated);
+
+    // 📝 조교/선생님이 테스트 점수 또는 오답·변형문제 완료를 기록한 경우, 선생님 과제표(내부용)에도 자동 연동
+    if (
+      body.test_score !== undefined ||
+      body.test_note !== undefined ||
+      body.wrong_variant_done !== undefined
+    ) {
+      try {
+        const [{ data: schedRow }, store] = await Promise.all([
+          db.from('clinic_schedules').select('date, title').eq('id', booking.schedule_id).maybeSingle(),
+          loadScoreStore(db),
+        ]);
+        const stId = String(booking.student_id);
+        if (!store.clinicTestScores) store.clinicTestScores = {};
+        const list = Array.isArray(store.clinicTestScores[stId])
+          ? [...store.clinicTestScores[stId]]
+          : [];
+        const recordId = `clinic_${booking.id}`;
+        const nextEntry = {
+          id: recordId,
+          booking_id: booking.id,
+          schedule_id: booking.schedule_id,
+          date: schedRow?.date || getNowKSTDateAndTime().todayStr,
+          purpose: parsedUpdatedMeta.purpose,
+          score: parsedUpdatedMeta.test_score || '',
+          note: parsedUpdatedMeta.test_note || '',
+          wrong_variant_done: Boolean(parsedUpdatedMeta.wrong_variant_done),
+          scored_by: user.name || '조교',
+          updated_at: new Date().toISOString(),
+        };
+        const idx = list.findIndex((r) => r.id === recordId);
+        if (idx >= 0) list[idx] = nextEntry;
+        else list.unshift(nextEntry);
+        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        store.clinicTestScores[stId] = list.slice(0, 60);
+        await saveScoreStore(db, store);
+      } catch (syncErr) {
+        console.warn('Sync clinicTestScores warning:', syncErr);
+      }
+    }
+
+    return NextResponse.json({
+      booking: {
+        ...updated,
+        ...parsedUpdatedMeta,
+      },
+    });
   } catch (err) {
     console.error('clinic booking PATCH error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
 
-// DELETE /api/clinic/bookings/[id] — 클리닉 예약 취소/삭제 (교사/관리자 전용)
+// DELETE /api/clinic/bookings/[id] — 클리닉 예약 취소/삭제 (교사/관리자 전체 + 학생 본인 추가 방문 취소 허용)
 export async function DELETE(req, { params }) {
-  const { user, error } = requireRole(req, ['TEACHER', 'HEAD_TEACHER', 'ADMIN']);
+  const { user, error } = requireRole(req, ['STUDENT', 'TEACHER', 'HEAD_TEACHER', 'ADMIN']);
   if (error) return error;
 
   try {
@@ -194,6 +290,22 @@ export async function DELETE(req, { params }) {
       return NextResponse.json({ error: '존재하지 않는 예약입니다.' }, { status: 404 });
     }
 
+    if (user.role === 'STUDENT') {
+      const meta = parseBookingMeta(booking);
+      if (String(booking.student_id) !== String(user.id)) {
+        return NextResponse.json({ error: '본인 예약만 취소할 수 있습니다.' }, { status: 403 });
+      }
+      if (meta.is_main) {
+        return NextResponse.json(
+          { error: '매주 고정 클리닉은 임의로 취소할 수 없습니다. 변경 요청을 이용해 주세요.' },
+          { status: 403 }
+        );
+      }
+      if (booking.status === 'ATTENDED') {
+        return NextResponse.json({ error: '이미 출석 처리된 예약은 취소할 수 없습니다.' }, { status: 400 });
+      }
+    }
+
     if (user.role === 'TEACHER') {
       const { data: sched } = await db
         .from('clinic_schedules')
@@ -205,6 +317,15 @@ export async function DELETE(req, { params }) {
           { error: '본인이 개설한 클리닉 예약만 삭제할 수 있습니다.' },
           { status: 403 }
         );
+      }
+      if (!sched?.teacher_id) {
+        const inScope = await isStudentInTeacherScope(db, user.id, booking.student_id);
+        if (!inScope) {
+          return NextResponse.json(
+            { error: '공용 클리닉에서는 본인 담당 학생의 예약만 취소할 수 있습니다.' },
+            { status: 403 }
+          );
+        }
       }
     }
 

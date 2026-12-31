@@ -438,6 +438,7 @@ export default function AdminDashboard() {
           teacherId: editingStudent.teacher_id,
           schoolName: editingStudent.school_name ?? '',
           gradeCode: editingStudent.grade_code || 'H1',
+          enrolledDate: editingStudent.enrolled_date ?? '',
         }),
       });
       const data = await res.json();
@@ -2122,14 +2123,25 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">아이디 / 이메일</label>
-                <input
-                  type="text"
-                  value={editingStudent.email || ''}
-                  onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })}
-                  className="w-full p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">아이디 / 이메일</label>
+                  <input
+                    type="text"
+                    value={editingStudent.email || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })}
+                    className="w-full p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">📅 첫 등록 날짜</label>
+                  <input
+                    type="date"
+                    value={editingStudent.enrolled_date || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, enrolled_date: e.target.value })}
+                    className="w-full p-3 bg-emerald-50/50 border border-emerald-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

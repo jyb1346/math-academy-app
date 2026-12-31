@@ -18,6 +18,7 @@ import {
   getClinicPurposeInfo,
   CLINIC_PURPOSE_LIST,
   DEFAULT_CLINIC_DUTY_SCHEDULE,
+  NEW_CLINIC_START_DATE,
 } from '@/lib/clinicUtils';
 import ClinicDutyTimetableCard from '@/components/ClinicDutyTimetableCard';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
@@ -282,6 +283,9 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
 
   const currentUserId = user?.id ? String(user.id) : '';
   const isDirectorOrAdmin = user?.role === 'HEAD_TEACHER' || user?.role === 'ADMIN';
+  // 병행 기간(~1/10) 동안에는 일반 선생님도 다음 주 기존 일정 개설 가능, 1/11부터는 원장/관리자 전용
+  const canCreateExceptionSchedule =
+    isDirectorOrAdmin || getNowKSTDateAndTime().todayStr < NEW_CLINIC_START_DATE;
   const hasOtherTeacherSchedules = useMemo(
     () =>
       schedules.some(
@@ -1528,7 +1532,7 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
               </span>
             )}
           </button>
-          {isDirectorOrAdmin && (
+          {canCreateExceptionSchedule && (
             <button
               onClick={() => setActiveTab('CREATE')}
               className={`px-4 py-2.5 rounded-t-2xl font-black text-xs sm:text-sm transition flex items-center gap-1.5 ${
@@ -1538,7 +1542,11 @@ export default function TeacherClinicModal({ user, students = [], classes = [], 
               }`}
             >
               <span>➕</span>
-              <span>예외 일정 추가 개설</span>
+              <span>
+                {getNowKSTDateAndTime().todayStr < NEW_CLINIC_START_DATE
+                  ? '기존 일정 개설 (~1/10)'
+                  : '예외 일정 추가 개설'}
+              </span>
             </button>
           )}
           {isDirectorOrAdmin && (

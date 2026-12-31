@@ -14,6 +14,7 @@ import {
   DEFAULT_CLINIC_DUTY_SCHEDULE,
   getDutyStaffAtTime,
   getDutyStaffBadgeStyle,
+  NEW_CLINIC_START_DATE,
 } from '@/lib/clinicUtils';
 import ClinicDutyTimetableCard, { DayDutySummaryBar } from '@/components/ClinicDutyTimetableCard';
 import { getClientCache, setClientCache } from '@/lib/clientCache';
@@ -63,7 +64,11 @@ export default function StudentClinicModal({ user, initialScheduleId = null, onC
         if (!res.ok) throw new Error(data.error || '조회 실패');
 
         const activeList = (data.schedules || [])
-          .filter((s) => isClinicScheduleActiveAndUpcoming(s))
+          .filter(
+            (s) =>
+              isClinicScheduleActiveAndUpcoming(s) &&
+              (s.date || '') >= NEW_CLINIC_START_DATE
+          )
           .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 
         setSchedules(activeList);

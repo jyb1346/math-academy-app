@@ -19,6 +19,7 @@ import {
   parseBookingMeta,
   mergeBookingMeta,
   timeToMinutes,
+  NEW_CLINIC_START_DATE,
 } from '@/lib/clinicUtils';
 
 function validateOperatingSlot(store, weekday, startTime) {
@@ -85,11 +86,12 @@ async function getStudentMeta(db, studentId) {
  */
 async function syncUpcomingMainBookings(db, studentId, regularConfig) {
   const { todayStr } = getNowKSTDateAndTime();
+  const minSyncDate = todayStr < NEW_CLINIC_START_DATE ? NEW_CLINIC_START_DATE : todayStr;
   const { data: schedRows } = await db
     .from('clinic_schedules')
     .select('*')
     .eq('is_active', true)
-    .gte('date', todayStr)
+    .gte('date', minSyncDate)
     .order('date', { ascending: true });
 
   const upcomingSchedules = (schedRows || [])

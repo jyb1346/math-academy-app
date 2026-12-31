@@ -15,6 +15,7 @@ import {
   DEFAULT_CLINIC_DUTY_SCHEDULE,
   getDutyStaffAtTime,
   getDutyStaffBadgeStyle,
+  NEW_CLINIC_START_DATE,
 } from '@/lib/clinicUtils';
 import ClinicDutyTimetableCard, { DayDutySummaryBar } from '@/components/ClinicDutyTimetableCard';
 
@@ -271,7 +272,11 @@ export default function KioskClinicPage() {
 
   const eligibleSchedules = useMemo(() => {
     if (!selectedStudent) return [];
-    return schedules.filter((s) => isScheduleEligibleForStudent(s, selectedStudent));
+    return schedules.filter(
+      (s) =>
+        isScheduleEligibleForStudent(s, selectedStudent) &&
+        (s.date || '') >= NEW_CLINIC_START_DATE
+    );
   }, [schedules, selectedStudent]);
 
   const currentSchedule = useMemo(() => {

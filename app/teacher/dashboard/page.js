@@ -92,6 +92,9 @@ export default function TeacherDashboard() {
   const [batchPhonesText, setBatchPhonesText] = useState(''); // 전화번호 세로 박스
   const [batchGradeCode, setBatchGradeCode] = useState('');   // 일괄 등록 기본 학년 (선택: M1~M3, H1~H3)
   const [batchSchoolName, setBatchSchoolName] = useState(''); // 일괄 등록 기본 학교명 (선택)
+  const [batchEnrolledDate, setBatchEnrolledDate] = useState(() =>
+    new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  ); // 첫 등록 날짜 (기본: 오늘 KST)
   const [studentGradeFilter, setStudentGradeFilter] = useState('ALL'); // ALL | MIDDLE | HIGH | M1..H3
 
   // 학생 수정 모달 & 퇴원/보관함 상태
@@ -343,6 +346,7 @@ export default function TeacherDashboard() {
         phone: phoneList[index] || '',
         grade_code: batchGradeCode || undefined,
         school_name: batchSchoolName.trim() || undefined,
+        enrolled_date: batchEnrolledDate || undefined,
       }));
 
       const res = await fetch('/api/teacher/students/batch', {
@@ -382,6 +386,7 @@ export default function TeacherDashboard() {
           teacherId: targetTeacherId,
           schoolName: editingStudent.school_name ?? '',
           gradeCode: editingStudent.grade_code || 'H1',
+          enrolledDate: editingStudent.enrolled_date ?? '',
         }),
       });
       const data = await res.json();
@@ -1520,6 +1525,15 @@ export default function TeacherDashboard() {
                   </div>
                 )}
               </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">📅 첫 등록 날짜 (원생 입원일)</label>
+                <input
+                  type="date"
+                  value={batchEnrolledDate}
+                  onChange={(e) => setBatchEnrolledDate(e.target.value)}
+                  className="w-full p-2.5 bg-emerald-50/50 border border-emerald-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2630,14 +2644,25 @@ export default function TeacherDashboard() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">아이디 / 이메일</label>
-                <input
-                  type="text"
-                  value={editingStudent.email || ''}
-                  onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })}
-                  className="w-full p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-blue-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">아이디 / 이메일</label>
+                  <input
+                    type="text"
+                    value={editingStudent.email || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })}
+                    className="w-full p-3 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">📅 첫 등록 날짜</label>
+                  <input
+                    type="date"
+                    value={editingStudent.enrolled_date || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, enrolled_date: e.target.value })}
+                    className="w-full p-3 bg-emerald-50/50 border border-emerald-200 rounded-2xl text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

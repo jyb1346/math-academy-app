@@ -21,7 +21,7 @@ export async function PATCH(req, { params }) {
   }
 
   const body = await req.json();
-  const { name, email, parentPhone, studentPhone, teacherId, schoolName, gradeCode, schoolLevel, schoolGrade } = body;
+  const { name, email, parentPhone, studentPhone, teacherId, schoolName, gradeCode, schoolLevel, schoolGrade, enrolledDate } = body;
 
   const updateFields = {};
   if (name !== undefined) updateFields.name = name;
@@ -49,7 +49,8 @@ export async function PATCH(req, { params }) {
     schoolName !== undefined ||
     gradeCode !== undefined ||
     schoolLevel !== undefined ||
-    schoolGrade !== undefined
+    schoolGrade !== undefined ||
+    enrolledDate !== undefined
   ) {
     try {
       const store = await loadScoreStore(db);
@@ -60,6 +61,12 @@ export async function PATCH(req, { params }) {
         studentPhone !== undefined
           ? String(studentPhone || '').replace(/[^0-9]/g, '')
           : prev.student_phone || '';
+      const cleanEnrolledDate =
+        enrolledDate !== undefined
+          ? /^\d{4}-\d{2}-\d{2}$/.test(String(enrolledDate || '').trim())
+            ? String(enrolledDate).trim()
+            : ''
+          : prev.enrolled_date || '';
       const norm = normalizeSchoolLevelAndGrade({
         school_name: cleanSchool,
         grade_code: gradeCode ?? prev.grade_code,
@@ -69,6 +76,7 @@ export async function PATCH(req, { params }) {
       });
       store.studentProfiles[id] = {
         ...prev,
+        enrolled_date: cleanEnrolledDate,
         student_phone: cleanStudentPhone,
         school_name: cleanSchool,
         school_level: norm.school_level,

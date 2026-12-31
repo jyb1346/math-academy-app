@@ -6,6 +6,7 @@ import {
   loadScoreStore,
   saveScoreStore,
   normalizeSchoolLevelAndGrade,
+  getTodayKSTDate,
 } from '@/lib/scoreStore';
 
 // POST /api/teacher/students/batch — 학생 계정 일괄 등록 (본인 담당으로 생성 + 학년/학교 프로필 저장)
@@ -40,31 +41,39 @@ export async function POST(req) {
     .select('id, name, email');
   if (insertErr) return NextResponse.json({ error: insertErr.message }, { status: 500 });
 
-  // 학년(중1~고3) 또는 학교명이 함께 전달된 경우 scoreStore.studentProfiles에 즉시 저장
-  const hasProfileInfo = students.some((s) => s.grade_code || s.school_name || s.school_grade);
-  if (hasProfileInfo && Array.isArray(insertedRows) && insertedRows.length > 0) {
+  // 첫 등록일(enrolled_date) 및 학년·학교 프로필을 scoreStore.studentProfiles에 항상 저장
+  if (Array.isArray(insertedRows) && insertedRows.length > 0) {
     try {
       const store = await loadScoreStore(db);
       const now = new Date().toISOString();
+      const todayKst = getTodayKSTDate();
       insertedRows.forEach((createdUser, idx) => {
         const src = students[idx] || {};
-        if (!src.grade_code && !src.school_name && !src.school_grade) return;
-        const cleanSchool = (src.school_name || '').trim();
-        const norm = normalizeSchoolLevelAndGrade({
-          school_name: cleanSchool,
-          grade_code: src.grade_code,
-          school_level: src.school_level,
-          school_grade: src.school_grade,
-        });
-        store.studentProfiles[createdUser.id] = {
-          ...(store.studentProfiles[createdUser.id] || {}),
-          school_name: cleanSchool,
-          school_level: norm.school_level,
-          school_grade: norm.school_grade,
-          grade_code: norm.grade_code,
-          grade_system: norm.grade_system,
+        const prev = store.studentProfiles[createdUser.id] || {};
+        const cleanEnrolledDate =
+          typeof src.enrolled_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.enrolled_date.trim())
+            ? src.enrolled_date.trim()
+            : prev.enrolled_date || todayKst;
+        const nextProf = {
+          ...prev,
+          enrolled_date: cleanEnrolledDate,
           updated_at: now,
         };
+        if (src.grade_code || src.school_name || src.school_grade) {
+          const cleanSchool = (src.school_name || '').trim();
+          const norm = normalizeSchoolLevelAndGrade({
+            school_name: cleanSchool,
+            grade_code: src.grade_code,
+            school_level: src.school_level,
+            school_grade: src.school_grade,
+          });
+          nextProf.school_name = cleanSchool;
+          nextProf.school_level = norm.school_level;
+          nextProf.school_grade = norm.school_grade;
+          nextProf.grade_code = norm.grade_code;
+          nextProf.grade_system = norm.grade_system;
+        }
+        store.studentProfiles[createdUser.id] = nextProf;
       });
       await saveScoreStore(db, store);
     } catch (e) {
